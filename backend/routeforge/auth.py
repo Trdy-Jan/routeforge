@@ -37,14 +37,27 @@ def bootstrap_secrets(session: Session, admin_password: str | None) -> str:
     return secret.value
 
 
-def verify_password(session: Session, password: str) -> bool:
+def verify_password(session: Session, password: str, *, fallback_password: str | None = None) -> bool:
     row = session.get(Setting, ADMIN_HASH_KEY)
     if row is None:
-        return False
+        if fallback_password is None:
+            return False
+        return secrets.compare_digest(password, fallback_password)
     try:
         return _hasher.verify(row.value, password)
     except (VerifyMismatchError, InvalidHashError):
         return False
+
+
+def update_password(session: Session, new_password: str) -> None:
+    hashed = _hasher.hash(new_password)
+    row = session.get(Setting, ADMIN_HASH_KEY)
+    if row is None:
+        row = Setting(key=ADMIN_HASH_KEY, value=hashed)
+    else:
+        row.value = hashed
+    session.add(row)
+    session.commit()
 
 
 class LoginLimiter:

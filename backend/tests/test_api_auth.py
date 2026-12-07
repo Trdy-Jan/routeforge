@@ -123,3 +123,42 @@ def test_oversized_password_is_422(client):
 def test_docs_and_openapi_disabled(client):
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 404
+
+
+def test_change_password_requires_login(client):
+    resp = client.post("/api/auth/change-password", json={"current_password": ADMIN_PASSWORD, "new_password": "newpass123"})
+    assert resp.status_code == 401
+
+
+def test_change_password_validation_and_wrong_current(admin):
+    # 新密码过短
+    resp = admin.post("/api/auth/change-password", json={"current_password": ADMIN_PASSWORD, "new_password": "12345"})
+    assert resp.status_code == 422
+    # 当前密码错误（返回 400 而非 401，不触发前端登出）
+    resp = admin.post("/api/auth/change-password", json={"current_password": "wrong-password", "new_password": "newpass123"})
+    assert resp.status_code == 400
+
+
+def test_change_password_success_and_relogin(admin):
+    resp = admin.post("/api/auth/change-password", json={"current_password": ADMIN_PASSWORD, "new_password": "new-secret-pw"})
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+
+    assert admin.post("/api/auth/logout", json={}).status_code == 200
+    assert admin.post("/api/auth/login", json={"password": ADMIN_PASSWORD}).status_code == 401
+    assert admin.post("/api/auth/login", json={"password": "new-secret-pw"}).status_code == 200
+    assert admin.get("/api/auth/me").json() == {"admin": True}
+
+
+def test_verify_password_fallback_when_db_hash_missing(client, app):
+    from sqlmodel import Session
+    from routeforge.db.models import Setting
+
+    with Session(app.state.engine) as s:
+        row = s.get(Setting, "admin_password_hash")
+        assert row is not None
+        s.delete(row)
+        s.commit()
+
+    assert client.post("/api/auth/login", json={"password": "wrong"}).status_code == 401
+    assert client.post("/api/auth/login", json={"password": ADMIN_PASSWORD}).status_code == 200
