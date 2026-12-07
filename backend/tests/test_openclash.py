@@ -137,3 +137,54 @@ def test_openclash_reported_failure(admin, routes):
     admin.put("/api/openclash/settings", json=settings_body())
     r = admin.post("/api/openclash/push", json={}).json()
     assert r["ok"] is False and "config not found" in r["message"]
+
+
+def test_status_endpoint_and_progress_fields(admin, app):
+    pusher = app.state.openclash
+    pusher._dirty.clear()
+    st = admin.get("/api/openclash/status").json()
+    assert st == {"pushing": False, "pending": False, "status": None}
+
+    cfg = admin.get("/api/openclash/settings").json()
+    assert cfg["pushing"] is False and cfg["pending"] is False
+
+    pusher.notify_changed()
+    st2 = admin.get("/api/openclash/status").json()
+    assert st2["pending"] is True and st2["pushing"] is False
+
+
+def test_async_push_returns_immediately_and_tracks_pushing(admin, app, routes):
+    import threading
+    import time
+
+    entered = threading.Event()
+    release = threading.Event()
+    routes[LOGIN] = login_ok
+
+    def slow_update(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        release.wait(timeout=5)
+        return httpx.Response(200, json={"status": "success"})
+
+    routes["update"] = slow_update
+    admin.put("/api/openclash/settings", json=settings_body())
+
+    resp = admin.post("/api/openclash/push?async=true", json={})
+    assert resp.status_code == 200
+    assert resp.json() == {"accepted": True, "pushing": True}
+
+    assert entered.wait(timeout=3)
+    mid = admin.get("/api/openclash/status").json()
+    assert mid["pushing"] is True
+
+    release.set()
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        done = admin.get("/api/openclash/status").json()
+        if not done["pushing"] and done["status"] is not None:
+            break
+        time.sleep(0.02)
+
+    assert done["pushing"] is False
+    assert done["status"]["ok"] is True
+    assert done["status"]["trigger"] == "manual"

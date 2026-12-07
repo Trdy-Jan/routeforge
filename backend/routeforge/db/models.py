@@ -75,6 +75,16 @@ class ProfileRow(SQLModel, table=True):
         self.data = profile.model_dump(mode="json")
 
 
+class ProfileSnapshot(SQLModel, table=True):
+    __tablename__ = "profile_snapshot"
+
+    id: int | None = Field(default=None, primary_key=True)
+    profile_id: int = Field(index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    summary: str = ""
+    profile_json: str = ""
+
+
 class Setting(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value: str

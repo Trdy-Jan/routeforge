@@ -141,7 +141,18 @@ class OpenClashPusher:
         self._dirty = threading.Event()
         self._last_change = 0.0
         self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._active_pushes = 0
         self.status: PushStatus | None = None
+
+    @property
+    def pushing(self) -> bool:
+        with self._state_lock:
+            return self._active_pushes > 0
+
+    @property
+    def pending(self) -> bool:
+        return self._dirty.is_set()
 
     def notify_changed(self) -> None:
         self._last_change = time.monotonic()
@@ -181,21 +192,42 @@ class OpenClashPusher:
         assert self.status is not None
         return self.status
 
-    def _push(self, cfg: OpenClashConfig, digest: str | None, trigger: str) -> None:
-        with self._lock:
+    def push_now_async(self) -> None:
+        with self._state_lock:
+            self._active_pushes += 1
+
+        def _run() -> None:
             try:
-                msg = trigger_update(self._client, cfg)
-            except OpenClashError as e:
-                logger.warning("推送到 OpenClash 失败：%s", e)
-                self.status = PushStatus(utcnow(), False, str(e), trigger)
-                return
-            self.status = PushStatus(utcnow(), True, msg, trigger)
-            if digest is not None:
-                with Session(self._engine) as session:
-                    row = session.get(Setting, PUSHED_HASH_KEY) or Setting(key=PUSHED_HASH_KEY, value="")
-                    row.value = digest
-                    session.add(row)
-                    session.commit()
+                self.push_now()
+            except Exception:
+                logger.exception("异步推送到 OpenClash 出错")
+            finally:
+                with self._state_lock:
+                    self._active_pushes -= 1
+
+        threading.Thread(target=_run, daemon=True, name="openclash-push").start()
+
+    def _push(self, cfg: OpenClashConfig, digest: str | None, trigger: str) -> None:
+        with self._state_lock:
+            self._active_pushes += 1
+        try:
+            with self._lock:
+                try:
+                    msg = trigger_update(self._client, cfg)
+                except OpenClashError as e:
+                    logger.warning("推送到 OpenClash 失败：%s", e)
+                    self.status = PushStatus(utcnow(), False, str(e), trigger)
+                    return
+                self.status = PushStatus(utcnow(), True, msg, trigger)
+                if digest is not None:
+                    with Session(self._engine) as session:
+                        row = session.get(Setting, PUSHED_HASH_KEY) or Setting(key=PUSHED_HASH_KEY, value="")
+                        row.value = digest
+                        session.add(row)
+                        session.commit()
+        finally:
+            with self._state_lock:
+                self._active_pushes -= 1
 
 
 def _profile_digest(session: Session, profile_id: int) -> str | None:

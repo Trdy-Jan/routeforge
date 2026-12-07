@@ -10,10 +10,12 @@ from sqlmodel import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 from routeforge.api import auth as auth_api
+from routeforge.api import backup as backup_api
 from routeforge.api import nodes as nodes_api
 from routeforge.api import openclash as openclash_api
 from routeforge.api import profiles as profiles_api
 from routeforge.api import rule_library as rule_library_api
+from routeforge.api import snapshots as snapshots_api
 from routeforge.api import sources as sources_api
 from routeforge.api import subscribe as subscribe_api
 from routeforge.api import templates as templates_api
@@ -101,9 +103,11 @@ def create_app(settings: Settings, *, http_client: httpx.Client | None = None,
         app.add_middleware(SessionMiddleware, https_only=settings.cookie_secure, **session_options)
 
     app.include_router(auth_api.router)
+    app.include_router(backup_api.router)
     app.include_router(sources_api.router)
     app.include_router(nodes_api.router)
     app.include_router(profiles_api.router)
+    app.include_router(snapshots_api.router)
     app.include_router(templates_api.router)
     app.include_router(rule_library_api.router)
     app.include_router(openclash_api.router)
