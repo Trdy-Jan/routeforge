@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue'
 import {
-  NButton, NCheckbox, NDataTable, NEmpty, NInput, NInputGroup, NModal, NPagination, NSelect, NSpace, NSpin, NSwitch, NTag,
+  NButton, NCheckbox, NDataTable, NEmpty, NInput, NInputGroup, NModal, NPagination, NSelect, NSkeleton, NSpace, NSpin, NSwitch, NTag,
   useDialog, useMessage,
   type DataTableColumns, type DataTableRowKey,
 } from 'naive-ui'
@@ -19,7 +19,8 @@ const sources = ref<Source[]>([])
 const sourceFilter = ref<number | null>(null)
 const keyword = ref('')
 const checked = ref<DataTableRowKey[]>([])
-const loading = ref(false)
+const loading = ref(true)
+const initialLoading = ref(true)
 
 const sourceMap = computed(() => new Map(sources.value.map((s) => [s.id, s])))
 const sourceOptions = computed(() => sources.value.map((s) => ({ label: s.name, value: s.id })))
@@ -38,6 +39,7 @@ async function load() {
     message.error((e as Error).message)
   } finally {
     loading.value = false
+    initialLoading.value = false
   }
 }
 onMounted(load)
@@ -231,8 +233,11 @@ const columns: DataTableColumns<NodeItem> = [
       <NButton size="small" secondary type="error" @click="bulkRemove">删除</NButton>
     </div>
   </div>
+  <div v-if="initialLoading" class="surface skeleton-box">
+    <NSkeleton text :repeat="6" :sharp="false" style="height: 20px; margin-bottom: 12px" />
+  </div>
   <NDataTable
-    v-if="!isMobile"
+    v-else-if="!isMobile"
     v-model:checked-row-keys="checked"
     :columns="columns"
     :data="nodes"
@@ -337,6 +342,9 @@ const columns: DataTableColumns<NodeItem> = [
 </template>
 
 <style scoped>
+.skeleton-box {
+  padding: 20px 24px 8px;
+}
 .toolbar {
   align-items: center;
   display: flex;

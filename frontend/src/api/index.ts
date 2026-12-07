@@ -1,6 +1,7 @@
 import { request } from './client'
 import type {
-  FilterMember, ImportItem, ImportResult, ParseResult, LibraryCategory, LibraryIndex, RuleContent, NodeItem, OpenClashSettings, OpenClashSettingsInput, Preview, Profile, ProfileDetail, ProfileSummary, RefreshResult,
+  BackupImportResult, FilterMember, ImportItem, ImportResult, ParseResult, LibraryCategory, LibraryIndex, RuleContent, NodeItem,
+  OpenClashSettings, OpenClashSettingsInput, Preview, Profile, ProfileDetail, ProfileSnapshotSummary, ProfileSummary, RefreshResult,
   PushStatus, RenderTarget, Source, SourceInput, SourcePatch, TemplateInfo,
 } from './types'
 
@@ -13,6 +14,8 @@ export const api = {
   login: (password: string) => request<{ ok: boolean }>('POST', '/api/auth/login', { password }),
   logout: () => request<{ ok: boolean }>('POST', '/api/auth/logout'),
   me: () => request<{ admin: boolean }>('GET', '/api/auth/me'),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean }>('POST', '/api/auth/change-password', { current_password, new_password }),
 
   listSources: () => request<Source[]>('GET', '/api/sources'),
   createSource: (body: SourceInput) => request<Source>('POST', '/api/sources', body),
@@ -51,6 +54,12 @@ export const api = {
   rotateToken: (id: number) => request<ProfileDetail>('POST', `/api/profiles/${id}/rotate-token`),
   preview: (id: number, target?: RenderTarget) =>
     request<Preview>('GET', `/api/profiles/${id}/preview` + buildQuery({ target })),
+  previewDraft: (id: number, profile: Profile, target?: RenderTarget) =>
+    request<Preview>('POST', `/api/profiles/${id}/preview` + buildQuery({ target }), profile),
+  listSnapshots: (id: number) =>
+    request<ProfileSnapshotSummary[]>('GET', `/api/profiles/${id}/snapshots`),
+  restoreSnapshot: (id: number, snapshotId: number) =>
+    request<ProfileDetail>('POST', `/api/profiles/${id}/snapshots/${snapshotId}/restore`),
 
   listTemplates: () => request<TemplateInfo[]>('GET', '/api/templates'),
 
@@ -66,4 +75,10 @@ export const api = {
   saveOpenClash: (body: OpenClashSettingsInput) => request<OpenClashSettings>('PUT', '/api/openclash/settings', body),
   testOpenClash: () => request<{ ok: boolean; message: string }>('POST', '/api/openclash/test'),
   pushOpenClash: () => request<PushStatus>('POST', '/api/openclash/push'),
+  pushOpenClashAsync: () => request<{ accepted: boolean; pushing: boolean }>('POST', '/api/openclash/push?async=true'),
+
+  exportBackup: () => request<Record<string, unknown>>('GET', '/api/backup/export?format=json'),
+  exportBackupUrl: (format: 'json' | 'sqlite' = 'json') => '/api/backup/export' + buildQuery({ format }),
+  importBackup: (payload: Record<string, unknown>) =>
+    request<BackupImportResult>('POST', '/api/backup/import', payload),
 }

@@ -106,23 +106,32 @@ export interface ProxyGroup {
   interval: number
   tolerance: number
   strategy?: LoadBalanceStrategy
+  timeout?: number | null
+  lazy?: boolean | null
+  hidden?: boolean | null
+  icon?: string | null
+  disable_udp?: boolean | null
+  max_failed_times?: number | null
 }
 
 export const RULE_TYPES = [
-  'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6',
-  'GEOSITE', 'GEOIP', 'PROCESS-NAME', 'RULE-SET', 'MATCH',
+  'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'DOMAIN-REGEX', 'DOMAIN-WILDCARD',
+  'IP-CIDR', 'IP-CIDR6', 'SRC-IP-CIDR', 'IP-ASN', 'DST-PORT',
+  'GEOSITE', 'GEOIP', 'PROCESS-NAME', 'NETWORK', 'RULE-SET',
+  'AND', 'OR', 'NOT', 'MATCH',
 ] as const
 
 export type RuleType = (typeof RULE_TYPES)[number]
 
 /** 可填多个值的规则类型：值存于 values，生成配置时按值展开为多行。 */
 export const MULTI_VALUE_RULE_TYPES: readonly RuleType[] = [
-  'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'PROCESS-NAME',
+  'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'DOMAIN-REGEX', 'DOMAIN-WILDCARD',
+  'IP-CIDR', 'IP-CIDR6', 'SRC-IP-CIDR', 'IP-ASN', 'DST-PORT', 'PROCESS-NAME',
 ]
 
 export interface Rule {
   type: RuleType
-  /** 单值类型（RULE-SET / GEOSITE / GEOIP）使用 */
+  /** 单值类型（RULE-SET / GEOSITE / GEOIP / NETWORK / AND / OR / NOT）使用 */
   value: string
   /** 多值类型使用 */
   values: string[]
@@ -132,15 +141,57 @@ export interface Rule {
 
 export interface RuleProvider {
   name: string
+  type?: 'http' | 'inline'
   behavior: 'domain' | 'ipcidr' | 'classical'
   format: 'yaml' | 'text' | 'mrs'
   url: string
   interval: number
+  payload?: string[]
+  proxy?: string | null
 }
 
 export interface Chain {
   node: { kind: 'node'; node_id: number }
   via: { kind: 'group'; name: string } | { kind: 'node'; node_id: number }
+}
+
+export type LogLevel = 'silent' | 'error' | 'warning' | 'info' | 'debug'
+export type FindProcessMode = 'always' | 'strict' | 'off'
+export type DnsEnhancedMode = 'fake-ip' | 'redir-host'
+export type TunStack = 'system' | 'gvisor' | 'mixed'
+
+export interface DnsConfig {
+  enable: boolean
+  enhanced_mode: DnsEnhancedMode
+  fake_ip_range: string
+  default_nameserver: string[]
+  nameserver: string[]
+  proxy_server_nameserver: string[]
+  direct_nameserver: string[]
+  nameserver_policy: Record<string, string | string[]>
+  respect_rules: boolean | null
+  fake_ip_filter: string[]
+}
+
+export interface SnifferConfig {
+  enable: boolean
+  parse_pure_ip: boolean
+  force_dns_mapping: boolean
+  override_destination: boolean
+  sniff_http: boolean
+  sniff_tls: boolean
+  sniff_quic: boolean
+  skip_domain: string[]
+}
+
+export interface TunConfig {
+  enable: boolean
+  stack: TunStack
+  auto_route: boolean
+  auto_detect_interface: boolean
+  dns_hijack: string[]
+  strict_route: boolean
+  mtu: number | null
 }
 
 export interface Profile {
@@ -150,9 +201,24 @@ export interface Profile {
   rule_providers: RuleProvider[]
   chains: Chain[]
   use_jsdelivr?: boolean
+  prune_unused_providers?: boolean
   hy2_up?: string | null
   hy2_down?: string | null
   hy2_hop_interval?: number | null
+  mixed_port?: number
+  allow_lan?: boolean
+  log_level?: LogLevel
+  ipv6?: boolean
+  unified_delay?: boolean | null
+  tcp_concurrent?: boolean | null
+  find_process_mode?: FindProcessMode | null
+  global_client_fingerprint?: string | null
+  profile_store_selected?: boolean | null
+  profile_store_fake_ip?: boolean | null
+  dns?: DnsConfig | null
+  sniffer?: SnifferConfig | null
+  tun?: TunConfig | null
+  custom_yaml?: string
 }
 
 export interface ProfileSummary {
@@ -207,6 +273,20 @@ export interface OpenClashSettings {
   profile_id: number | null
   auto_push: boolean
   status: PushStatus | null
+  pushing?: boolean
+  pending?: boolean
+}
+
+export interface ProfileSnapshotSummary {
+  id: number
+  created_at: string
+  summary: string
+}
+
+export interface BackupImportResult {
+  sources: number
+  nodes: number
+  profiles: number
 }
 
 export interface OpenClashSettingsInput {

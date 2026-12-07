@@ -229,15 +229,16 @@ const columns: DataTableColumns<Source> = [
   {
     title: '上次拉取',
     key: 'last_fetched_at',
-    width: 170,
+    width: 156,
     render: (s) =>
       s.kind === 'subscription' ? h('span', { class: 'mono muted' }, formatTime(s.last_fetched_at)) : h('span', { class: 'muted' }, '—'),
   },
-  { title: '流量', key: 'userinfo', minWidth: 150, render: (s) => h('span', { class: 'muted' }, trafficText(s)) },
+  { title: '流量', key: 'userinfo', minWidth: 140, render: (s) => h('span', { class: 'muted' }, trafficText(s)) },
   {
-    title: '',
+    title: '操作',
     key: 'actions',
-    width: 236,
+    width: 224,
+    fixed: 'right',
     align: 'right',
     render: (s) =>
       h(NSpace, { size: 'small', justify: 'end', wrap: false }, () => [
@@ -261,7 +262,7 @@ const columns: DataTableColumns<Source> = [
     :data="sources"
     :loading="loading"
     :row-key="(s: Source) => s.id"
-    :scroll-x="980"
+    :scroll-x="960"
   >
     <template #empty>
       <NEmpty description="还没有节点源。添加一个机场订阅，或新建手动节点源后粘贴分享链接。">
