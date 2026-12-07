@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 BUILTIN_TARGETS: frozenset[str] = frozenset({"DIRECT", "REJECT"})
 
@@ -99,3 +99,17 @@ class Profile(BaseModel):
     rule_providers: list[RuleProvider] = []
     chains: list[Chain] = []
     use_jsdelivr: bool = False
+    hy2_up: str | None = Field(default=None, max_length=50)
+    hy2_down: str | None = Field(default=None, max_length=50)
+
+    @field_validator("hy2_up", "hy2_down", mode="before")
+    @classmethod
+    def _normalize_hy2_bandwidth(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = str(v)
+        if isinstance(v, str):
+            s = v.strip()
+            return s or None
+        return v

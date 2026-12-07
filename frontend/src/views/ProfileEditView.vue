@@ -8,6 +8,7 @@ import ChainEditor from '../components/ChainEditor.vue'
 import GroupEditor from '../components/GroupEditor.vue'
 import IssueList from '../components/IssueList.vue'
 import PreviewPanel from '../components/PreviewPanel.vue'
+import ProfileOptionsEditor from '../components/ProfileOptionsEditor.vue'
 import ProviderEditor from '../components/ProviderEditor.vue'
 import RuleEditor from '../components/RuleEditor.vue'
 import { isMobile } from '../lib/viewport'
@@ -24,7 +25,7 @@ const nodes = ref<NodeItem[]>([])
 const sources = ref<Source[]>([])
 const saving = ref(false)
 const loadError = ref<string | null>(null)
-const tab = ref<IssueSection | 'preview'>('groups')
+const tab = ref<IssueSection | 'options' | 'preview'>('groups')
 const preview = ref<Preview | null>(null)
 const previewLoading = ref(false)
 const previewTarget = ref<RenderTarget>('mihomo')
@@ -223,6 +224,9 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
           </NTabPane>
           <NTabPane name="chains" :tab="tabLabel('链式代理', 'chains')">
             <ChainEditor v-model="profile" :nodes="nodes" :sources="sources" />
+          </NTabPane>
+          <NTabPane name="options" tab="选项">
+            <ProfileOptionsEditor v-model="profile" />
           </NTabPane>
           <NTabPane name="preview" tab="预览与订阅">
             <PreviewPanel

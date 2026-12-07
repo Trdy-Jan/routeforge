@@ -147,6 +147,8 @@ export interface Profile {
   rule_providers: RuleProvider[]
   chains: Chain[]
   use_jsdelivr?: boolean
+  hy2_up?: string | null
+  hy2_down?: string | null
 }
 
 export interface ProfileSummary {

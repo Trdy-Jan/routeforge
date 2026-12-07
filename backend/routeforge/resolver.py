@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, field
 
-from routeforge.ir.node import Node
+from routeforge.ir.node import Hysteria2Node, Node
 from routeforge.ir.profile import BUILTIN_TARGETS, Builtin, Filter, GroupRef, NodeRef, Profile, ProxyGroup
 from routeforge.ir.resolved import ResolvedGroup, ResolvedProfile
 
@@ -284,7 +284,14 @@ class _Resolver:
             if nid in chains:
                 kind, value = chains[nid]
                 via = value if kind == "group" else names[value]
-            proxies.append(self.by_id[nid].node.model_copy(update={"name": names[nid], "via": via}))
+            node = self.by_id[nid].node
+            updates: dict = {"name": names[nid], "via": via}
+            if isinstance(node, Hysteria2Node):
+                if self.profile.hy2_up is not None:
+                    updates["up"] = self.profile.hy2_up
+                if self.profile.hy2_down is not None:
+                    updates["down"] = self.profile.hy2_down
+            proxies.append(node.model_copy(update=updates))
         groups: list[ResolvedGroup] = []
         for g in self.profile.groups:
             members = [names[v] if kind == "node" else v for kind, v in expanded[g.name]]

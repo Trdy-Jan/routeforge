@@ -319,3 +319,41 @@ def test_multi_value_rule_validation():
     assert any("," in e for e in _rules_errors([Rule(type="DOMAIN", values=["a.com", "b,c"], target="DIRECT")]))
     assert any("缺少值" in e for e in _rules_errors([Rule(type="DOMAIN", values=["a.com", " "], target="DIRECT")]))
     assert _rules_errors([Rule(type="DOMAIN", values=["a.com", "b.com"], target="DIRECT")]) == []
+
+
+def test_hy2_bandwidth_override_applies_to_hysteria2_nodes_only():
+    from routeforge.ir.node import Hysteria2Node, SSNode
+
+    hy2_with_bw = LibraryNode(
+        id=1, source_id=10, enabled=True,
+        node=Hysteria2Node(name="HY2-有带宽", server="a.com", port=443, password="pw", up="10 Mbps", down="100 Mbps"),
+    )
+    hy2_bare = LibraryNode(
+        id=2, source_id=10, enabled=True,
+        node=Hysteria2Node(name="HY2-无带宽", server="b.com", port=443, password="pw"),
+    )
+    ss_node = LibraryNode(
+        id=3, source_id=10, enabled=True,
+        node=SSNode(name="SS", server="1.2.3.4", port=8388, cipher="aes-128-gcm", password="p"),
+    )
+    library = [hy2_with_bw, hy2_bare, ss_node]
+    members = [NodeRef(node_id=1), NodeRef(node_id=2), NodeRef(node_id=3)]
+
+    both = resolve(make([group("Proxy", *members)], hy2_up="50 Mbps", hy2_down="500 Mbps"), library)
+    assert both.ok
+    by_name = {n.name: n for n in both.profile.proxies}
+    assert by_name["HY2-有带宽"].up == "50 Mbps" and by_name["HY2-有带宽"].down == "500 Mbps"
+    assert by_name["HY2-无带宽"].up == "50 Mbps" and by_name["HY2-无带宽"].down == "500 Mbps"
+    assert by_name["SS"].type == "ss"
+
+    up_only = resolve(make([group("Proxy", *members)], hy2_up="50 Mbps", hy2_down="   "), library)
+    assert up_only.ok
+    by_name = {n.name: n for n in up_only.profile.proxies}
+    assert by_name["HY2-有带宽"].up == "50 Mbps" and by_name["HY2-有带宽"].down == "100 Mbps"
+    assert by_name["HY2-无带宽"].up == "50 Mbps" and by_name["HY2-无带宽"].down is None
+
+    none = resolve(make([group("Proxy", *members)], hy2_up="", hy2_down=None), library)
+    assert none.ok
+    by_name = {n.name: n for n in none.profile.proxies}
+    assert by_name["HY2-有带宽"].up == "10 Mbps" and by_name["HY2-有带宽"].down == "100 Mbps"
+    assert by_name["HY2-无带宽"].up is None and by_name["HY2-无带宽"].down is None
