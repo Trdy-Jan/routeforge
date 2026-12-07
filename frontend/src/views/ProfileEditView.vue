@@ -1,9 +1,35 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { NAlert, NButton, NDropdown, NInput, NResult, NSpace, NSpin, NTabPane, NTabs, useMessage } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NDrawer,
+  NDrawerContent,
+  NDropdown,
+  NEmpty,
+  NInput,
+  NResult,
+  NSpace,
+  NSpin,
+  NTabPane,
+  NTabs,
+  NTag,
+  useDialog,
+  useMessage,
+} from 'naive-ui'
 import { api } from '../api'
-import type { IssueSection, NodeItem, Preview, Profile, ProfileDetail, RenderTarget, Source, TemplateInfo } from '../api/types'
+import { profileExtrasApi, type ProfileSnapshotSummary } from '../api/profileExtras'
+import type {
+  IssueSection,
+  NodeItem,
+  Preview,
+  Profile,
+  ProfileDetail,
+  RenderTarget,
+  Source,
+  TemplateInfo,
+} from '../api/types'
 import ChainEditor from '../components/ChainEditor.vue'
 import GroupEditor from '../components/GroupEditor.vue'
 import IssueList from '../components/IssueList.vue'
@@ -11,11 +37,13 @@ import PreviewPanel from '../components/PreviewPanel.vue'
 import ProfileOptionsEditor from '../components/ProfileOptionsEditor.vue'
 import ProviderEditor from '../components/ProviderEditor.vue'
 import RuleEditor from '../components/RuleEditor.vue'
+import YamlDiffModal from '../components/YamlDiffModal.vue'
 import { isMobile } from '../lib/viewport'
 
 const props = defineProps<{ id: number }>()
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 
 const detail = ref<ProfileDetail | null>(null)
 const profile = ref<Profile | null>(null)
@@ -29,6 +57,25 @@ const tab = ref<IssueSection | 'options' | 'preview'>('groups')
 const preview = ref<Preview | null>(null)
 const previewLoading = ref(false)
 const previewTarget = ref<RenderTarget>('mihomo')
+
+// Async OpenClash push status feedback
+const ocPushState = ref<{ state: 'pushing' | 'ok' | 'error'; text: string } | null>(null)
+let ocPollToken = 0
+let ocClearTimer: ReturnType<typeof setTimeout> | null = null
+
+// Pre-save YAML Diff modal state
+const diffShow = ref(false)
+const diffLoading = ref(false)
+const diffOldText = ref('')
+const diffNewText = ref('')
+const diffError = ref<string | null>(null)
+const diffWarnings = ref<string[]>([])
+
+// Snapshots drawer state
+const snapshotsShow = ref(false)
+const snapshotsLoading = ref(false)
+const snapshots = ref<ProfileSnapshotSummary[]>([])
+const restoringId = ref<number | null>(null)
 
 const editbarEl = ref<HTMLElement | null>(null)
 const editbarHeight = ref(74)
@@ -102,7 +149,10 @@ async function load() {
   loadError.value = null
   try {
     const [d, t, n, s] = await Promise.all([
-      api.getProfile(props.id), api.listTemplates(), api.listNodes(), api.listSources(),
+      api.getProfile(props.id),
+      api.listTemplates(),
+      api.listNodes(),
+      api.listSources(),
     ])
     templates.value = t
     nodes.value = n
@@ -115,26 +165,161 @@ async function load() {
 }
 onMounted(load)
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function trackOpenClashAutoPush(savedAtMs: number) {
+  const token = ++ocPollToken
+  if (ocClearTimer) {
+    clearTimeout(ocClearTimer)
+    ocClearTimer = null
+  }
+  try {
+    const initial = await profileExtrasApi.getOpenClashStatus()
+    if (token !== ocPollToken) return
+    if (!initial.auto_push || initial.profile_id !== props.id) return
+
+    const prevStatusAt = initial.status?.at ?? null
+    const isActive = Boolean(initial.pushing || initial.pending)
+    if (isActive) {
+      ocPushState.value = { state: 'pushing', text: '正在推送到 OpenClash…' }
+    }
+
+    for (let attempt = 0; attempt < 15; attempt++) {
+      if (token !== ocPollToken) return
+      const cur = attempt === 0 ? initial : await profileExtrasApi.getOpenClashStatus()
+      if (token !== ocPollToken) return
+
+      const statusAtMs = cur.status?.at ? Date.parse(cur.status.at) : 0
+      const updatedAfterSave =
+        Boolean(cur.status?.at) &&
+        (cur.status!.at !== prevStatusAt || (Number.isFinite(statusAtMs) && statusAtMs >= savedAtMs - 2000))
+
+      if (cur.pushing || cur.pending) {
+        ocPushState.value = { state: 'pushing', text: '正在推送到 OpenClash…' }
+      } else if (updatedAfterSave && cur.status) {
+        if (cur.status.ok) {
+          ocPushState.value = { state: 'ok', text: 'OpenClash 已同步' }
+          message.success(`OpenClash 自动推送成功：${cur.status.message || '已更新'}`)
+        } else {
+          ocPushState.value = { state: 'error', text: 'OpenClash 推送失败' }
+          message.warning(`OpenClash 自动推送失败：${cur.status.message}`, { duration: 6000 })
+        }
+        ocClearTimer = setTimeout(() => {
+          if (token === ocPollToken) ocPushState.value = null
+        }, 8000)
+        return
+      } else if (attempt >= 2 && !isActive) {
+        // Content hash unchanged or no push triggered
+        ocPushState.value = null
+        return
+      }
+      await sleep(1200)
+    }
+
+    if (token === ocPollToken && ocPushState.value?.state === 'pushing') {
+      ocPushState.value = null
+    }
+  } catch {
+    // Ignore OpenClash polling errors so they never disturb editing
+  }
+}
+
 async function save(): Promise<boolean> {
   if (!profile.value) return false
   saving.value = true
+  const savedAtMs = Date.now()
   try {
-    setDetail(await api.saveProfile(props.id, profile.value))
-    const p = await loadPreview()
-    if (p?.issues.length) {
-      message.warning(`已保存，但方案有 ${p.issues.length} 处错误，订阅链接不会更新。请按页面上方的提示修改。`, {
-        duration: 8000,
-      })
-    } else {
-      message.success('已保存')
-    }
+    const saved = await api.saveProfile(props.id, profile.value)
+    setDetail(saved)
+    saving.value = false
+    message.success('已保存')
+
+    // Decoupled background preview refresh
+    void loadPreview().then((p) => {
+      if (p?.issues.length) {
+        message.warning(`已保存，但方案有 ${p.issues.length} 处错误，订阅链接不会更新。请按页面上方的提示修改。`, {
+          duration: 8000,
+        })
+      }
+    })
+
+    // Non-blocking OpenClash push progress polling
+    void trackOpenClashAutoPush(savedAtMs)
     return true
   } catch (e) {
     message.error((e as Error).message)
-    return false
-  } finally {
     saving.value = false
+    return false
   }
+}
+
+async function openDiff() {
+  if (!profile.value || !detail.value) return
+  diffShow.value = true
+  diffLoading.value = true
+  diffError.value = null
+  diffWarnings.value = []
+  try {
+    const [baseline, draft] = await Promise.all([
+      preview.value ? Promise.resolve(preview.value) : api.preview(detail.value.id, previewTarget.value),
+      profileExtrasApi.previewDraft(detail.value.id, profile.value, previewTarget.value),
+    ])
+    diffOldText.value = baseline?.content ?? ''
+    diffNewText.value = draft.content ?? ''
+    diffWarnings.value = draft.warnings ?? []
+    if (!draft.ok && draft.errors.length) {
+      diffError.value = `草稿存在错误，无法生成配置：${draft.errors.join('；')}`
+    }
+  } catch (e) {
+    diffError.value = (e as Error).message
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+async function openSnapshots() {
+  snapshotsShow.value = true
+  snapshotsLoading.value = true
+  try {
+    snapshots.value = await profileExtrasApi.listSnapshots(props.id)
+  } catch (e) {
+    message.error((e as Error).message)
+  } finally {
+    snapshotsLoading.value = false
+  }
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('zh-CN', { hour12: false })
+}
+
+function confirmRestore(snap: ProfileSnapshotSummary) {
+  dialog.warning({
+    title: '回滚到历史版本',
+    content: dirty.value
+      ? `确定回滚到 ${formatTime(snap.created_at)} 的版本（${snap.summary}）？当前未保存的修改将被覆盖。`
+      : `确定回滚到 ${formatTime(snap.created_at)} 的版本（${snap.summary}）？`,
+    positiveText: '回滚',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      restoringId.value = snap.id
+      try {
+        const restored = await profileExtrasApi.restoreSnapshot(props.id, snap.id)
+        setDetail(restored)
+        snapshotsShow.value = false
+        message.success('已回滚到所选历史版本')
+        void loadPreview()
+      } catch (e) {
+        message.error((e as Error).message)
+      } finally {
+        restoringId.value = null
+      }
+    },
+  })
 }
 
 async function applyTemplate(key: string | number) {
@@ -161,7 +346,11 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   if (dirty.value) e.preventDefault()
 }
 onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
-onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
+onUnmounted(() => {
+  ocPollToken++
+  if (ocClearTimer) clearTimeout(ocClearTimer)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
 </script>
 
 <template>
@@ -185,7 +374,18 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
           aria-label="方案名称"
         />
         <span v-if="dirty" class="status status--unsaved">未保存</span>
+        <NTag
+          v-if="ocPushState"
+          size="small"
+          :bordered="false"
+          :type="ocPushState.state === 'ok' ? 'success' : ocPushState.state === 'error' ? 'error' : 'info'"
+          class="oc-status"
+        >
+          {{ ocPushState.text }}
+        </NTag>
         <div class="editbar__actions">
+          <NButton :disabled="saving" @click="openSnapshots">历史版本</NButton>
+          <NButton :disabled="saving || !dirty" @click="openDiff">对比变更 (Diff)</NButton>
           <NDropdown :options="templateOptions" :disabled="saving" trigger="click" @select="applyTemplate">
             <NButton :disabled="saving">套用模板</NButton>
           </NDropdown>
@@ -212,7 +412,12 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
       </NAlert>
 
       <div class="surface editor" :style="{ '--editbar-h': `${editbarHeight}px` }">
-        <NTabs v-model:value="tab" type="line" animated :size="isMobile ? 'medium' : 'large'" :tabs-padding="isMobile ? 12 : 20">
+        <NTabs
+          v-model:value="tab"
+          type="line"
+          :size="isMobile ? 'medium' : 'large'"
+          :tabs-padding="isMobile ? 12 : 20"
+        >
           <NTabPane name="groups" :tab="tabLabel('分组', 'groups')">
             <GroupEditor v-model="profile" :nodes="nodes" :sources="sources" />
           </NTabPane>
@@ -238,6 +443,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
               :target="previewTarget"
               @update:target="setPreviewTarget"
               @reload="loadPreview"
+              @diff="openDiff"
               @goto="tab = $event"
               @rotated="onRotated"
             />
@@ -252,6 +458,41 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
       </div>
     </div>
   </NSpin>
+
+  <YamlDiffModal
+    v-model:show="diffShow"
+    :loading="diffLoading"
+    :old-text="diffOldText"
+    :new-text="diffNewText"
+    :error="diffError"
+    :warnings="diffWarnings"
+  />
+
+  <NDrawer v-model:show="snapshotsShow" placement="right" :width="440" style="max-width: 100vw">
+    <NDrawerContent title="历史版本" closable>
+      <NSpin :show="snapshotsLoading">
+        <NEmpty v-if="!snapshotsLoading && !snapshots.length" description="暂无历史版本快照（保存方案后会自动记录）" />
+        <div v-else class="snap-list">
+          <div v-for="snap in snapshots" :key="snap.id" class="snap-item">
+            <div class="snap-item__meta">
+              <div class="snap-item__time mono">{{ formatTime(snap.created_at) }}</div>
+              <div class="snap-item__summary">{{ snap.summary || `快照 #${snap.id}` }}</div>
+            </div>
+            <NButton
+              size="small"
+              secondary
+              type="warning"
+              :loading="restoringId === snap.id"
+              :disabled="restoringId !== null"
+              @click="confirmRestore(snap)"
+            >
+              回滚
+            </NButton>
+          </div>
+        </div>
+      </NSpin>
+    </NDrawerContent>
+  </NDrawer>
 </template>
 
 <style scoped>
@@ -277,12 +518,16 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
 }
 .editbar__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
 }
 .status--unsaved {
   color: var(--rf-warning);
   font-size: 13px;
+}
+.oc-status {
+  font-size: 12px;
 }
 .editor {
   overflow: clip;
@@ -312,6 +557,32 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
 }
 .editor :deep(.n-tab-pane) {
   padding: 20px 20px 0;
+}
+.snap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.snap-item {
+  align-items: center;
+  border: 1px solid var(--rf-line);
+  border-radius: 8px;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 10px 12px;
+}
+.snap-item__meta {
+  min-width: 0;
+}
+.snap-item__time {
+  font-size: 13px;
+  font-weight: 500;
+}
+.snap-item__summary {
+  color: var(--rf-muted);
+  font-size: 12px;
+  margin-top: 2px;
 }
 @media (max-width: 860px) {
   .editbar {
