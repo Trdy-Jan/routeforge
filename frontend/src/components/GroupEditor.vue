@@ -1,8 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
-  NButton, NCard, NEmpty, NInput, NInputNumber, NModal, NSelect, NSpace, NTag, NText, useDialog, useMessage,
+  NButton,
+  NCard,
+  NEmpty,
+  NInput,
+  NInputNumber,
+  NModal,
+  NSelect,
+  NSpace,
+  NTag,
+  NText,
+  useDialog,
+  useMessage,
 } from 'naive-ui'
+import type { ExtendedProxyGroup } from '../api/profileExtras'
 import type { FilterMember, GroupType, LoadBalanceStrategy, Member, NodeItem, Profile, Source } from '../api/types'
 import { useDragSort } from '../lib/dragSort'
 import { BUILTIN_TARGETS, memberLabel, moveItem, nodeLabel, newGroup, renameGroup, reorder, sameMember } from '../lib/profile'
@@ -27,6 +39,13 @@ const LOAD_BALANCE_STRATEGIES: { label: string; value: LoadBalanceStrategy }[] =
   { label: '粘性会话 (sticky-sessions)', value: 'sticky-sessions' },
 ]
 
+const TRI_BOOL_OPTIONS = [
+  { label: '默认', value: 'default' },
+  { label: '开启', value: 'true' },
+  { label: '关闭', value: 'false' },
+]
+
+const groups = computed(() => profile.value.groups as ExtendedProxyGroup[])
 const nodeMap = computed(() => new Map(props.nodes.map((n) => [n.id, n])))
 const sourceMap = computed(() => new Map(props.sources.map((s) => [s.id, s])))
 const nodeOptions = computed(() =>
@@ -35,6 +54,78 @@ const nodeOptions = computed(() =>
 
 const drafts = ref<Record<number, string>>({})
 const filterFor = ref<number | null>(null)
+
+// Collapsible state for group cards and per-group advanced options
+const expanded = ref<Record<string, boolean>>({})
+const advancedOpen = ref<Record<string, boolean>>({})
+let initializedCollapse = false
+
+function initCollapseState() {
+  const gs = profile.value.groups
+  const totalMembers = gs.reduce((sum, g) => sum + g.members.length, 0)
+  const shouldExpand = gs.length <= 4 && totalMembers <= 40
+  const next: Record<string, boolean> = {}
+  for (const g of gs) {
+    next[g.name] = shouldExpand
+  }
+  expanded.value = next
+  initializedCollapse = true
+}
+
+watch(
+  () => profile.value.groups.length,
+  (len) => {
+    if (!initializedCollapse && len > 0) {
+      initCollapseState()
+    }
+  },
+  { immediate: true },
+)
+
+function isExpanded(name: string): boolean {
+  return Boolean(expanded.value[name])
+}
+
+function toggleGroup(name: string) {
+  expanded.value[name] = !expanded.value[name]
+}
+
+function expandAll() {
+  const next: Record<string, boolean> = {}
+  for (const g of profile.value.groups) next[g.name] = true
+  expanded.value = next
+}
+
+function collapseAll() {
+  expanded.value = {}
+}
+
+const allExpanded = computed(
+  () => profile.value.groups.length > 0 && profile.value.groups.every((g) => expanded.value[g.name]),
+)
+
+function hasAdvancedSet(g: ExtendedProxyGroup): boolean {
+  return (
+    g.timeout != null ||
+    g.lazy != null ||
+    g.hidden != null ||
+    Boolean(g.icon) ||
+    g.disable_udp != null ||
+    g.max_failed_times != null
+  )
+}
+
+function triValue(v: boolean | null | undefined): string {
+  if (v === true) return 'true'
+  if (v === false) return 'false'
+  return 'default'
+}
+
+function parseTriValue(v: string): boolean | null {
+  if (v === 'true') return true
+  if (v === 'false') return false
+  return null
+}
 
 function groupOptions(self: string) {
   return profile.value.groups.filter((g) => g.name !== self).map((g) => ({ label: g.name, value: g.name }))
@@ -59,13 +150,21 @@ function commitRename(index: number) {
     message.error(`分组名「${name}」已存在或是保留名`)
     return
   }
+  const wasExpanded = Boolean(expanded.value[old])
+  const wasAdv = Boolean(advancedOpen.value[old])
+  delete expanded.value[old]
+  delete advancedOpen.value[old]
+  expanded.value[name] = wasExpanded
+  advancedOpen.value[name] = wasAdv
   profile.value = renameGroup(profile.value, old, name)
 }
 
 function addGroup() {
   let i = profile.value.groups.length + 1
   while (profile.value.groups.some((g) => g.name === `分组 ${i}`)) i++
-  profile.value.groups.push(newGroup(`分组 ${i}`))
+  const g = newGroup(`分组 ${i}`)
+  profile.value.groups.push(g)
+  expanded.value[g.name] = true
 }
 
 function moveGroup(index: number, delta: number) {
@@ -92,6 +191,8 @@ function removeGroup(index: number) {
     negativeText: '取消',
     onPositiveClick: () => {
       profile.value.groups.splice(index, 1)
+      delete expanded.value[name]
+      delete advancedOpen.value[name]
     },
   })
 }
@@ -127,18 +228,37 @@ function submitFilter(f: FilterMember) {
 
 <template>
   <NSpace vertical>
-    <NEmpty v-if="!profile.groups.length" description="还没有分组：可以「套用模板」，或在下方新建" />
+    <div v-if="groups.length" class="group-toolbar">
+      <span class="group-toolbar__meta">共 {{ groups.length }} 个分组</span>
+      <NSpace size="small">
+        <NButton size="small" secondary :disabled="allExpanded" @click="expandAll">全部展开</NButton>
+        <NButton size="small" secondary @click="collapseAll">全部折叠</NButton>
+      </NSpace>
+    </div>
+
+    <NEmpty v-if="!groups.length" description="还没有分组：可以「套用模板」，或在下方新建" />
+
     <NCard
-      v-for="(g, i) in profile.groups"
+      v-for="(g, i) in groups"
       :key="i"
       size="small"
       class="group"
+      :class="{ 'group--collapsed': !isExpanded(g.name) }"
       embedded
       v-bind="drag.row('groups', i, dropGroup)"
     >
       <template #header>
         <div class="group__head">
           <span v-bind="drag.handle('groups', i)">⠿</span>
+          <NButton
+            size="tiny"
+            quaternary
+            class="group__toggle"
+            :title="isExpanded(g.name) ? '折叠分组' : '展开分组'"
+            @click="toggleGroup(g.name)"
+          >
+            {{ isExpanded(g.name) ? '▾' : '▸' }}
+          </NButton>
           <NInput
             :value="drafts[i] ?? g.name"
             class="group__name"
@@ -153,92 +273,178 @@ function submitFilter(f: FilterMember) {
             class="group__type"
             @update:value="(v: unknown) => (g.type = v as GroupType)"
           />
+          <NTag size="small" :bordered="false" class="group__count" @click="toggleGroup(g.name)">
+            {{ g.members.length }} 项
+          </NTag>
         </div>
       </template>
       <template #header-extra>
         <NSpace size="small" :wrap="false">
           <NButton size="small" quaternary :disabled="i === 0" title="上移" @click="moveGroup(i, -1)">上移</NButton>
-          <NButton size="small" quaternary :disabled="i === profile.groups.length - 1" title="下移" @click="moveGroup(i, 1)">下移</NButton>
+          <NButton size="small" quaternary :disabled="i === groups.length - 1" title="下移" @click="moveGroup(i, 1)">下移</NButton>
           <NButton size="small" quaternary type="error" @click="removeGroup(i)">删除</NButton>
         </NSpace>
       </template>
 
-      <div v-if="g.type !== 'select'" class="probe">
-        <span class="edit-row__label">测速地址</span>
-        <NInput v-model:value="g.url" size="small" class="mono probe__url" />
-        <span class="edit-row__label">间隔</span>
-        <NInputNumber
-          :value="g.interval"
-          :min="10"
-          size="small"
-          style="width: 110px"
-          @update:value="(v: number | null) => (g.interval = v ?? 300)"
-        >
-          <template #suffix>秒</template>
-        </NInputNumber>
-        <template v-if="g.type === 'url-test'">
-          <span class="edit-row__label">容差</span>
+      <template v-if="isExpanded(g.name)">
+        <div v-if="g.type !== 'select'" class="probe">
+          <span class="edit-row__label">测速地址</span>
+          <NInput v-model:value="g.url" size="small" class="mono probe__url" />
+          <span class="edit-row__label">间隔</span>
           <NInputNumber
-            :value="g.tolerance"
-            :min="0"
+            :value="g.interval"
+            :min="10"
             size="small"
-            style="width: 120px"
-            @update:value="(v: number | null) => (g.tolerance = v ?? 50)"
+            style="width: 110px"
+            @update:value="(v: number | null) => (g.interval = v ?? 300)"
           >
-            <template #suffix>毫秒</template>
+            <template #suffix>秒</template>
           </NInputNumber>
-        </template>
-        <template v-if="g.type === 'load-balance'">
-          <span class="edit-row__label">策略</span>
+          <template v-if="g.type === 'url-test'">
+            <span class="edit-row__label">容差</span>
+            <NInputNumber
+              :value="g.tolerance"
+              :min="0"
+              size="small"
+              style="width: 120px"
+              @update:value="(v: number | null) => (g.tolerance = v ?? 50)"
+            >
+              <template #suffix>毫秒</template>
+            </NInputNumber>
+          </template>
+          <template v-if="g.type === 'load-balance'">
+            <span class="edit-row__label">策略</span>
+            <NSelect
+              :value="g.strategy ?? 'consistent-hashing'"
+              :options="LOAD_BALANCE_STRATEGIES"
+              size="small"
+              style="width: 240px"
+              @update:value="(v: unknown) => (g.strategy = v as LoadBalanceStrategy)"
+            />
+          </template>
+        </div>
+
+        <div class="adv-wrap">
+          <NButton
+            size="tiny"
+            quaternary
+            class="adv-toggle"
+            @click="advancedOpen[g.name] = !advancedOpen[g.name]"
+          >
+            {{ advancedOpen[g.name] ? '▾ 高级选项' : '▸ 高级选项' }}
+            <span v-if="hasAdvancedSet(g)" class="adv-dot" title="已配置高级选项">•</span>
+          </NButton>
+          <div v-if="advancedOpen[g.name]" class="adv-panel">
+            <div class="adv-field">
+              <span class="edit-row__label">超时 (timeout)</span>
+              <NInputNumber
+                :value="g.timeout ?? null"
+                :min="100"
+                clearable
+                size="small"
+                placeholder="默认"
+                style="width: 125px"
+                @update:value="(v: number | null) => (g.timeout = v)"
+              >
+                <template #suffix>ms</template>
+              </NInputNumber>
+            </div>
+            <div class="adv-field">
+              <span class="edit-row__label">最大失败次数</span>
+              <NInputNumber
+                :value="g.max_failed_times ?? null"
+                :min="1"
+                clearable
+                size="small"
+                placeholder="默认"
+                style="width: 105px"
+                @update:value="(v: number | null) => (g.max_failed_times = v)"
+              />
+            </div>
+            <div class="adv-field">
+              <span class="edit-row__label">延迟测速 (lazy)</span>
+              <NSelect
+                :value="triValue(g.lazy)"
+                :options="TRI_BOOL_OPTIONS"
+                size="small"
+                style="width: 96px"
+                @update:value="(v: unknown) => (g.lazy = parseTriValue(String(v)))"
+              />
+            </div>
+            <div class="adv-field">
+              <span class="edit-row__label">隐藏 (hidden)</span>
+              <NSelect
+                :value="triValue(g.hidden)"
+                :options="TRI_BOOL_OPTIONS"
+                size="small"
+                style="width: 96px"
+                @update:value="(v: unknown) => (g.hidden = parseTriValue(String(v)))"
+              />
+            </div>
+            <div class="adv-field">
+              <span class="edit-row__label">禁用 UDP</span>
+              <NSelect
+                :value="triValue(g.disable_udp)"
+                :options="TRI_BOOL_OPTIONS"
+                size="small"
+                style="width: 96px"
+                @update:value="(v: unknown) => (g.disable_udp = parseTriValue(String(v)))"
+              />
+            </div>
+            <div class="adv-field adv-field--wide">
+              <span class="edit-row__label">图标 (icon)</span>
+              <NInput
+                :value="g.icon ?? ''"
+                size="small"
+                clearable
+                class="mono"
+                placeholder="https://... (可选)"
+                @update:value="(v: string) => (g.icon = v.trim() ? v : null)"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-for="(m, mi) in g.members"
+          :key="mi"
+          class="member"
+          v-bind="drag.row(`members:${i}`, mi, (from, to) => dropMember(i, from, to))"
+        >
+          <span v-bind="drag.handle(`members:${i}`, mi)">⠿</span>
+          <span class="member__idx mono">{{ mi + 1 }}</span>
+          <NTag size="small" :bordered="false" :type="tagType(m)">{{ memberLabel(m, nodeMap, sourceMap) }}</NTag>
+          <NSpace size="small" class="member__ops" :wrap="false">
+            <NButton size="tiny" quaternary @click="moveMember(i, mi, -1)">↑</NButton>
+            <NButton size="tiny" quaternary @click="moveMember(i, mi, 1)">↓</NButton>
+            <NButton size="tiny" quaternary type="error" @click="removeMember(i, mi)">✕</NButton>
+          </NSpace>
+        </div>
+        <NText v-if="!g.members.length" depth="3" class="member-empty">暂无成员（空分组在生成配置时会自动加入 DIRECT）</NText>
+
+        <div class="adders">
           <NSelect
-            :value="g.strategy ?? 'consistent-hashing'"
-            :options="LOAD_BALANCE_STRATEGIES"
+            :value="null"
+            :options="nodeOptions"
+            filterable
+            placeholder="添加节点"
             size="small"
-            style="width: 240px"
-            @update:value="(v: unknown) => (g.strategy = v as LoadBalanceStrategy)"
+            class="adders__node"
+            @update:value="(v: unknown) => addMember(i, { kind: 'node', node_id: v as number })"
           />
-        </template>
-      </div>
-
-      <div
-        v-for="(m, mi) in g.members"
-        :key="mi"
-        class="member"
-        v-bind="drag.row(`members:${i}`, mi, (from, to) => dropMember(i, from, to))"
-      >
-        <span v-bind="drag.handle(`members:${i}`, mi)">⠿</span>
-        <span class="member__idx mono">{{ mi + 1 }}</span>
-        <NTag size="small" :bordered="false" :type="tagType(m)">{{ memberLabel(m, nodeMap, sourceMap) }}</NTag>
-        <NSpace size="small" class="member__ops" :wrap="false">
-          <NButton size="tiny" quaternary @click="moveMember(i, mi, -1)">↑</NButton>
-          <NButton size="tiny" quaternary @click="moveMember(i, mi, 1)">↓</NButton>
-          <NButton size="tiny" quaternary type="error" @click="removeMember(i, mi)">✕</NButton>
-        </NSpace>
-      </div>
-      <NText v-if="!g.members.length" depth="3" class="member-empty">暂无成员（空分组在生成配置时会自动加入 DIRECT）</NText>
-
-      <div class="adders">
-        <NSelect
-          :value="null"
-          :options="nodeOptions"
-          filterable
-          placeholder="添加节点"
-          size="small"
-          class="adders__node"
-          @update:value="(v: unknown) => addMember(i, { kind: 'node', node_id: v as number })"
-        />
-        <NSelect
-          :value="null"
-          :options="groupOptions(g.name)"
-          placeholder="添加分组"
-          size="small"
-          class="adders__group"
-          @update:value="(v: unknown) => addMember(i, { kind: 'group', name: v as string })"
-        />
-        <NButton size="small" secondary @click="addMember(i, { kind: 'builtin', name: 'DIRECT' })">+ DIRECT</NButton>
-        <NButton size="small" secondary @click="addMember(i, { kind: 'builtin', name: 'REJECT' })">+ REJECT</NButton>
-        <NButton size="small" secondary type="primary" @click="filterFor = i">+ 过滤器</NButton>
-      </div>
+          <NSelect
+            :value="null"
+            :options="groupOptions(g.name)"
+            placeholder="添加分组"
+            size="small"
+            class="adders__group"
+            @update:value="(v: unknown) => addMember(i, { kind: 'group', name: v as string })"
+          />
+          <NButton size="small" secondary @click="addMember(i, { kind: 'builtin', name: 'DIRECT' })">+ DIRECT</NButton>
+          <NButton size="small" secondary @click="addMember(i, { kind: 'builtin', name: 'REJECT' })">+ REJECT</NButton>
+          <NButton size="small" secondary type="primary" @click="filterFor = i">+ 过滤器</NButton>
+        </div>
+      </template>
     </NCard>
     <NButton dashed block @click="addGroup">新建分组</NButton>
   </NSpace>
@@ -255,19 +461,38 @@ function submitFilter(f: FilterMember) {
 </template>
 
 <style scoped>
+.group-toolbar {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+.group-toolbar__meta {
+  color: var(--rf-muted);
+  font-size: 13px;
+}
 .group {
   border-radius: 10px;
+}
+.group--collapsed :deep(.n-card__content) {
+  display: none;
 }
 .group__head {
   align-items: center;
   display: flex;
   gap: 8px;
 }
+.group__toggle {
+  color: var(--rf-muted);
+  padding: 0 4px;
+}
 .group__name {
   width: 200px;
 }
 .group__type {
   width: 130px;
+}
+.group__count {
+  cursor: pointer;
 }
 .probe__url {
   width: 300px;
@@ -287,6 +512,38 @@ function submitFilter(f: FilterMember) {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+}
+.adv-wrap {
+  margin-bottom: 10px;
+}
+.adv-toggle {
+  color: var(--rf-muted);
+  font-size: 12px;
+}
+.adv-dot {
+  color: var(--rf-accent, #18a058);
+  font-weight: 700;
+  margin-left: 4px;
+}
+.adv-panel {
+  align-items: center;
+  background: var(--rf-surface);
+  border: 1px dashed var(--rf-line);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 6px;
+  padding: 10px 12px;
+}
+.adv-field {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+.adv-field--wide {
+  flex: 1 1 260px;
+  min-width: 220px;
 }
 .member {
   align-items: center;

@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   rotated: [detail: ProfileDetail]
   reload: []
+  diff: []
   goto: [section: IssueSection]
   'update:target': [target: RenderTarget]
 }>()
@@ -50,7 +51,10 @@ function rotate() {
       </SubscriptionLink>
     </section>
 
-    <NAlert v-if="dirty" type="warning">有未保存的修改：预览和订阅链接使用的是已保存的版本。</NAlert>
+    <NAlert v-if="dirty" type="warning">
+      有未保存的修改：预览和订阅链接使用的是已保存的版本。
+      <NButton text type="primary" @click="emit('diff')">对比变更 (Diff)</NButton>
+    </NAlert>
 
     <template v-if="preview">
       <NAlert v-if="preview.errors.length" type="error" title="方案有错误，无法生成配置（订阅链接会继续返回上次成功的版本）">
