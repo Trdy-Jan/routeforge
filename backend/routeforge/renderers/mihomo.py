@@ -98,6 +98,8 @@ class MihomoRenderer:
                 entry["interval"] = g.interval
             if g.type == "url-test":
                 entry["tolerance"] = g.tolerance
+            if g.type == "load-balance":
+                entry["strategy"] = g.strategy
             groups.append(entry)
 
         rules, providers = _geosite_to_rule_sets(profile.rules, profile.rule_providers)

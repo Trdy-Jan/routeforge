@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import {
   NButton, NCard, NEmpty, NInput, NInputNumber, NModal, NSelect, NSpace, NTag, NText, useDialog, useMessage,
 } from 'naive-ui'
-import type { FilterMember, GroupType, Member, NodeItem, Profile, Source } from '../api/types'
+import type { FilterMember, GroupType, LoadBalanceStrategy, Member, NodeItem, Profile, Source } from '../api/types'
 import { useDragSort } from '../lib/dragSort'
 import { BUILTIN_TARGETS, memberLabel, moveItem, nodeLabel, newGroup, renameGroup, reorder, sameMember } from '../lib/profile'
 import FilterForm from './FilterForm.vue'
@@ -19,6 +19,12 @@ const GROUP_TYPES = [
   { label: '自动测速', value: 'url-test' },
   { label: '故障转移', value: 'fallback' },
   { label: '负载均衡', value: 'load-balance' },
+]
+
+const LOAD_BALANCE_STRATEGIES: { label: string; value: LoadBalanceStrategy }[] = [
+  { label: '一致性哈希 (consistent-hashing)', value: 'consistent-hashing' },
+  { label: '轮询 (round-robin)', value: 'round-robin' },
+  { label: '粘性会话 (sticky-sessions)', value: 'sticky-sessions' },
 ]
 
 const nodeMap = computed(() => new Map(props.nodes.map((n) => [n.id, n])))
@@ -181,6 +187,16 @@ function submitFilter(f: FilterMember) {
           >
             <template #suffix>毫秒</template>
           </NInputNumber>
+        </template>
+        <template v-if="g.type === 'load-balance'">
+          <span class="edit-row__label">策略</span>
+          <NSelect
+            :value="g.strategy ?? 'consistent-hashing'"
+            :options="LOAD_BALANCE_STRATEGIES"
+            size="small"
+            style="width: 240px"
+            @update:value="(v: unknown) => (g.strategy = v as LoadBalanceStrategy)"
+          />
         </template>
       </div>
 

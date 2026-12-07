@@ -96,6 +96,8 @@ export type Member =
 
 export type GroupType = 'select' | 'url-test' | 'fallback' | 'load-balance'
 
+export type LoadBalanceStrategy = 'consistent-hashing' | 'round-robin' | 'sticky-sessions'
+
 export interface ProxyGroup {
   name: string
   type: GroupType
@@ -103,6 +105,7 @@ export interface ProxyGroup {
   url: string
   interval: number
   tolerance: number
+  strategy?: LoadBalanceStrategy
 }
 
 export const RULE_TYPES = [

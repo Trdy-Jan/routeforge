@@ -291,3 +291,24 @@ def test_render_mieru_with_dialer_proxy_and_port_range():
     m = next(p for p in yaml.safe_load(result.content)["proxies"] if p["name"] == "M")
     assert (m["type"], m["dialer-proxy"], m["port-range"]) == ("mieru", "前置", "2090-2099")
     assert "port" not in m
+
+
+@pytest.mark.parametrize("strategy", ["consistent-hashing", "round-robin", "sticky-sessions"])
+def test_render_load_balance_strategy(strategy):
+    lb = ResolvedGroup(
+        name="均衡", type="load-balance", members=["香港 01"],
+        url="https://www.gstatic.com/generate_204", interval=300, tolerance=50, strategy=strategy,
+    )
+    p = sample().model_copy(update={"groups": [*sample().groups, lb]})
+    config = yaml.safe_load(MihomoRenderer().render(p).content)
+    by_name = {g["name"]: g for g in config["proxy-groups"]}
+    assert by_name["均衡"] == {
+        "name": "均衡",
+        "type": "load-balance",
+        "proxies": ["香港 01"],
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": 300,
+        "strategy": strategy,
+    }
+    assert "strategy" not in by_name["节点选择"]
+    assert "strategy" not in by_name["前置"]

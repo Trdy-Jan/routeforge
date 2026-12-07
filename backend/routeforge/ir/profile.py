@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 BUILTIN_TARGETS: frozenset[str] = frozenset({"DIRECT", "REJECT"})
 
 GroupType = Literal["select", "url-test", "fallback", "load-balance"]
+LoadBalanceStrategy = Literal["consistent-hashing", "round-robin", "sticky-sessions"]
 RuleType = Literal[
     "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6",
     "GEOSITE", "GEOIP", "PROCESS-NAME", "RULE-SET", "MATCH",
@@ -51,6 +52,7 @@ class ProxyGroup(BaseModel):
     url: str = "https://www.gstatic.com/generate_204"
     interval: int = 300
     tolerance: int = 50
+    strategy: LoadBalanceStrategy = "consistent-hashing"
 
 
 class Rule(BaseModel):

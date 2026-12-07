@@ -3,7 +3,7 @@
 from pydantic import BaseModel
 
 from routeforge.ir.node import Node
-from routeforge.ir.profile import GroupType, Rule, RuleProvider
+from routeforge.ir.profile import GroupType, LoadBalanceStrategy, Rule, RuleProvider
 
 
 class ResolvedGroup(BaseModel):
@@ -13,6 +13,7 @@ class ResolvedGroup(BaseModel):
     url: str
     interval: int
     tolerance: int
+    strategy: LoadBalanceStrategy = "consistent-hashing"
 
 
 class ResolvedProfile(BaseModel):

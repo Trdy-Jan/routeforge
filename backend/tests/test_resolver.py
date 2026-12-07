@@ -364,3 +364,13 @@ def test_hy2_bandwidth_override_applies_to_hysteria2_nodes_only():
     assert by_name["HY2-有带宽"].hop_interval == 15
     assert by_name["HY2-无带宽"].up is None and by_name["HY2-无带宽"].down is None
     assert by_name["HY2-无带宽"].hop_interval is None
+
+
+def test_load_balance_strategy_propagates_and_defaults():
+    g_default = ProxyGroup(name="LB1", type="load-balance", members=[NodeRef(node_id=1)])
+    g_rr = ProxyGroup(name="LB2", type="load-balance", members=[NodeRef(node_id=1)], strategy="round-robin")
+    result = resolve(make([g_default, g_rr], rules=[Rule(type="MATCH", target="LB1")]), lib((1, 10, "A")))
+    assert result.ok, result.errors
+    by_name = {g.name: g for g in result.profile.groups}
+    assert by_name["LB1"].strategy == "consistent-hashing"
+    assert by_name["LB2"].strategy == "round-robin"

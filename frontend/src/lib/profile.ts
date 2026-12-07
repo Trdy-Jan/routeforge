@@ -4,7 +4,15 @@ export const BUILTIN_TARGETS = ['DIRECT', 'REJECT'] as const
 export const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204'
 
 export function newGroup(name: string): ProxyGroup {
-  return { name, type: 'select', members: [], url: DEFAULT_TEST_URL, interval: 300, tolerance: 50 }
+  return {
+    name,
+    type: 'select',
+    members: [],
+    url: DEFAULT_TEST_URL,
+    interval: 300,
+    tolerance: 50,
+    strategy: 'consistent-hashing',
+  }
 }
 
 export function newRule(target: string): Rule {

@@ -301,7 +301,8 @@ class _Resolver:
                 self.warnings.append(f"分组「{g.name}」没有可用成员，已自动加入 DIRECT")
                 members = ["DIRECT"]
             groups.append(ResolvedGroup(name=g.name, type=g.type, members=members,
-                                        url=g.url, interval=g.interval, tolerance=g.tolerance))
+                                        url=g.url, interval=g.interval, tolerance=g.tolerance,
+                                        strategy=g.strategy))
         return ResolvedProfile(
             name=self.profile.name,
             proxies=proxies,
