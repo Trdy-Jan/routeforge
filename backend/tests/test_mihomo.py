@@ -158,6 +158,7 @@ def test_registry():
 
 def test_shadowrocket_rewrites_mrs_providers_and_geosite_to_yaml():
     p = sample().model_copy(update={
+        "prune_unused_providers": False,
         "rules": [
             Rule(type="RULE-SET", value="ads", target="广告拦截"),
             Rule(type="GEOSITE", value="cn", target="DIRECT"),
@@ -312,3 +313,171 @@ def test_render_load_balance_strategy(strategy):
     }
     assert "strategy" not in by_name["节点选择"]
     assert "strategy" not in by_name["前置"]
+
+
+def test_prune_unused_providers_default_and_dns_refs():
+    from routeforge.ir.profile import DnsConfig
+
+    providers = [
+        RuleProvider(name="used-rule", behavior="domain", format="mrs", url="https://example.com/used.mrs"),
+        RuleProvider(name="used-fakeip", behavior="domain", format="mrs", url="https://example.com/fakeip.mrs"),
+        RuleProvider(name="used-policy-a", behavior="domain", format="mrs", url="https://example.com/pa.mrs"),
+        RuleProvider(name="used-policy-b", behavior="domain", format="mrs", url="https://example.com/pb.mrs"),
+        RuleProvider(name="unused", behavior="domain", format="mrs", url="https://example.com/unused.mrs"),
+    ]
+    p = sample().model_copy(update={
+        "rules": [
+            Rule(type="RULE-SET", value="used-rule", target="DIRECT"),
+            Rule(type="GEOSITE", value="cn", target="DIRECT"),
+            Rule(type="MATCH", target="节点选择"),
+        ],
+        "rule_providers": providers,
+        "dns": DnsConfig(
+            fake_ip_filter=["*.lan", "rule-set:used-fakeip"],
+            nameserver_policy={"rule-set:used-policy-a,used-policy-b": "223.5.5.5"},
+        ),
+    })
+    pruned = yaml.safe_load(MihomoRenderer().render(p).content)
+    assert set(pruned["rule-providers"]) == {"used-rule", "used-fakeip", "used-policy-a", "used-policy-b", "geosite-cn"}
+    assert "unused" not in pruned["rule-providers"]
+
+    kept = yaml.safe_load(MihomoRenderer().render(p.model_copy(update={"prune_unused_providers": False})).content)
+    assert "unused" in kept["rule-providers"]
+
+    # 当所有规则集均未被引用时，rule-providers 键本身不输出
+    all_unused = sample().model_copy(update={"rules": [Rule(type="MATCH", target="节点选择")]})
+    assert "rule-providers" not in yaml.safe_load(MihomoRenderer().render(all_unused).content)
+
+
+def test_high_priority_mihomo_options_and_custom_yaml():
+    from routeforge.ir.profile import DnsConfig, SnifferConfig, TunConfig
+
+    p = sample().model_copy(update={
+        "mixed_port": 7893,
+        "allow_lan": True,
+        "log_level": "warning",
+        "ipv6": True,
+        "unified_delay": True,
+        "tcp_concurrent": True,
+        "find_process_mode": "strict",
+        "global_client_fingerprint": "chrome",
+        "profile_store_selected": True,
+        "profile_store_fake_ip": True,
+        "dns": DnsConfig(
+            enhanced_mode="redir-host",
+            direct_nameserver=["223.5.5.5"],
+            respect_rules=True,
+            nameserver_policy={"geosite:cn": ["223.5.5.5", "119.29.29.29"]},
+        ),
+        "sniffer": SnifferConfig(enable=True, sniff_quic=True, skip_domain=["Mijia Cloud"]),
+        "tun": TunConfig(enable=True, stack="system", strict_route=True, mtu=1500),
+        "custom_yaml": "external-controller: 127.0.0.1:9090\ndns:\n  listen: 0.0.0.0:1053\n",
+    })
+    cfg = yaml.safe_load(MihomoRenderer().render(p).content)
+    assert cfg["mixed-port"] == 7893
+    assert cfg["allow-lan"] is True
+    assert cfg["log-level"] == "warning"
+    assert cfg["ipv6"] is True
+    assert cfg["unified-delay"] is True
+    assert cfg["tcp-concurrent"] is True
+    assert cfg["find-process-mode"] == "strict"
+    assert cfg["global-client-fingerprint"] == "chrome"
+    assert cfg["profile"] == {"store-selected": True, "store-fake-ip": True}
+    assert cfg["dns"]["enhanced-mode"] == "redir-host"
+    assert cfg["dns"]["direct-nameserver"] == ["223.5.5.5"]
+    assert cfg["dns"]["respect-rules"] is True
+    assert cfg["dns"]["nameserver-policy"] == {"geosite:cn": ["223.5.5.5", "119.29.29.29"]}
+    assert cfg["dns"]["listen"] == "0.0.0.0:1053"  # deep-merged from custom_yaml
+    assert cfg["external-controller"] == "127.0.0.1:9090"
+    assert cfg["sniffer"]["enable"] is True
+    assert "QUIC" in cfg["sniffer"]["sniff"]
+    assert cfg["sniffer"]["skip-domain"] == ["Mijia Cloud"]
+    assert cfg["tun"] == {
+        "enable": True,
+        "stack": "system",
+        "auto-route": True,
+        "auto-detect-interface": True,
+        "dns-hijack": ["any:53"],
+        "strict-route": True,
+        "mtu": 1500,
+    }
+
+
+def test_sniffer_and_tun_omitted_when_disabled():
+    from routeforge.ir.profile import SnifferConfig, TunConfig
+
+    p = sample().model_copy(update={
+        "sniffer": SnifferConfig(enable=False),
+        "tun": TunConfig(enable=False),
+    })
+    cfg = yaml.safe_load(MihomoRenderer().render(p).content)
+    assert "sniffer" not in cfg
+    assert "tun" not in cfg
+
+
+def test_medium_priority_rules_providers_and_group_options():
+    g = ResolvedGroup(
+        name="高级组", type="url-test", members=["香港 01"],
+        url="https://www.gstatic.com/generate_204", interval=300, tolerance=50,
+        timeout=5000, lazy=True, hidden=True, icon="https://example.com/i.png",
+        disable_udp=True, max_failed_times=3,
+    )
+    p = sample().model_copy(update={
+        "use_jsdelivr": True,
+        "groups": [*sample().groups, g],
+        "rule_providers": [
+            RuleProvider(
+                name="http-proxied", type="http", behavior="domain", format="mrs",
+                url="https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/cn.mrs",
+                proxy="节点选择",
+            ),
+            RuleProvider(
+                name="my-inline", type="inline", behavior="domain",
+                payload=["+.example.com", "foo.bar"],
+            ),
+        ],
+        "rules": [
+            Rule(type="RULE-SET", value="http-proxied", target="DIRECT"),
+            Rule(type="RULE-SET", value="my-inline", target="节点选择"),
+            Rule(type="DOMAIN-REGEX", values=[r"^ad\..*\.com$", r"^track\."], target="REJECT"),
+            Rule(type="DOMAIN-WILDCARD", values=["*.example.org"], target="DIRECT"),
+            Rule(type="DST-PORT", values=["443", "8443"], target="节点选择"),
+            Rule(type="SRC-IP-CIDR", values=["192.168.1.0/24"], target="DIRECT"),
+            Rule(type="IP-ASN", values=["13335"], target="节点选择", no_resolve=True),
+            Rule(type="NETWORK", value="udp", target="DIRECT"),
+            Rule(type="AND", value="((DOMAIN,baidu.com),(NETWORK,UDP))", target="DIRECT"),
+            Rule(type="OR", value="((DST-PORT,80),(DST-PORT,443))", target="节点选择"),
+            Rule(type="NOT", value="((DOMAIN-SUFFIX,cn))", target="节点选择"),
+            Rule(type="MATCH", target="节点选择"),
+        ],
+    })
+    cfg = yaml.safe_load(MihomoRenderer().render(p).content)
+    by_name = {x["name"]: x for x in cfg["proxy-groups"]}
+    assert by_name["高级组"]["timeout"] == 5000
+    assert by_name["高级组"]["lazy"] is True
+    assert by_name["高级组"]["hidden"] is True
+    assert by_name["高级组"]["icon"] == "https://example.com/i.png"
+    assert by_name["高级组"]["disable-udp"] is True
+    assert by_name["高级组"]["max-failed-times"] == 3
+
+    assert cfg["rule-providers"]["http-proxied"]["proxy"] == "节点选择"
+    assert cfg["rule-providers"]["http-proxied"]["url"].startswith("https://cdn.jsdelivr.net/")
+    assert cfg["rule-providers"]["my-inline"] == {
+        "type": "inline",
+        "behavior": "domain",
+        "payload": ["+.example.com", "foo.bar"],
+    }
+    assert "DOMAIN-REGEX,^ad\\..*\\.com$,REJECT" in cfg["rules"]
+    assert "DOMAIN-WILDCARD,*.example.org,DIRECT" in cfg["rules"]
+    assert "DST-PORT,443,节点选择" in cfg["rules"]
+    assert "DST-PORT,8443,节点选择" in cfg["rules"]
+    assert "SRC-IP-CIDR,192.168.1.0/24,DIRECT" in cfg["rules"]
+    assert "IP-ASN,13335,节点选择,no-resolve" in cfg["rules"]
+    assert "NETWORK,udp,DIRECT" in cfg["rules"]
+    assert "AND,((DOMAIN,baidu.com),(NETWORK,UDP)),DIRECT" in cfg["rules"]
+    assert "OR,((DST-PORT,80),(DST-PORT,443)),节点选择" in cfg["rules"]
+    assert "NOT,((DOMAIN-SUFFIX,cn)),节点选择" in cfg["rules"]
+
+    # ShadowrocketRenderer should also handle inline providers without error
+    sr_cfg = yaml.safe_load(ShadowrocketRenderer().render(p).content)
+    assert sr_cfg["rule-providers"]["my-inline"]["type"] == "inline"

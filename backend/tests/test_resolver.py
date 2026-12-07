@@ -374,3 +374,92 @@ def test_load_balance_strategy_propagates_and_defaults():
     by_name = {g.name: g for g in result.profile.groups}
     assert by_name["LB1"].strategy == "consistent-hashing"
     assert by_name["LB2"].strategy == "round-robin"
+
+
+def test_custom_yaml_validation_in_resolver():
+    bad_syntax = resolve(make([group("Proxy")], custom_yaml="dns:\n  enable: [unclosed"), lib())
+    assert not bad_syntax.ok
+    assert any(i.section == "options" and "语法错误" in i.message for i in bad_syntax.issues)
+
+    not_dict = resolve(make([group("Proxy")], custom_yaml="- a\n- b\n"), lib())
+    assert not not_dict.ok
+    assert any(i.section == "options" and "映射" in i.message for i in not_dict.issues)
+
+    scalar = resolve(make([group("Proxy")], custom_yaml="just-a-string"), lib())
+    assert not scalar.ok
+    assert any(i.section == "options" for i in scalar.issues)
+
+    comment_only = resolve(make([group("Proxy")], custom_yaml="# only comment\n"), lib())
+    assert comment_only.ok
+
+    valid = resolve(make([group("Proxy")], custom_yaml="external-controller: 127.0.0.1:9090\n"), lib())
+    assert valid.ok and valid.profile.custom_yaml == "external-controller: 127.0.0.1:9090\n"
+
+
+def test_rule_provider_inline_and_proxy_validation():
+    empty_inline = resolve(
+        make([group("Proxy")], rule_providers=[RuleProvider(name="inl", type="inline", behavior="domain", payload=[])]),
+        lib(),
+    )
+    assert not empty_inline.ok
+    assert any(i.section == "providers" and "payload" in i.message for i in empty_inline.issues)
+
+    ok_inline = resolve(
+        make(
+            [group("Proxy")],
+            rules=[Rule(type="RULE-SET", value="inl", target="Proxy"), *MATCH_PROXY],
+            rule_providers=[RuleProvider(name="inl", type="inline", behavior="domain", payload=["+.example.com"])],
+        ),
+        lib(),
+    )
+    assert ok_inline.ok, ok_inline.errors
+
+    empty_http_url = resolve(
+        make([group("Proxy")], rule_providers=[RuleProvider(name="h", type="http", behavior="domain", url="  ")]),
+        lib(),
+    )
+    assert not empty_http_url.ok
+    assert any(i.section == "providers" and "url" in i.message for i in empty_http_url.issues)
+
+    bad_proxy = resolve(
+        make([group("Proxy")], rule_providers=[
+            RuleProvider(name="h", type="http", behavior="domain", url="https://x/a.yaml", proxy="NoSuchGroup"),
+        ]),
+        lib(),
+    )
+    assert not bad_proxy.ok
+    assert any(i.section == "providers" and "NoSuchGroup" in i.message for i in bad_proxy.issues)
+
+    ok_proxy = resolve(
+        make([group("Proxy")], rule_providers=[
+            RuleProvider(name="h1", type="http", behavior="domain", url="https://x/a.yaml", proxy="Proxy"),
+            RuleProvider(name="h2", type="http", behavior="domain", url="https://x/b.yaml", proxy="DIRECT"),
+        ]),
+        lib(),
+    )
+    assert ok_proxy.ok, ok_proxy.errors
+
+
+def test_logic_and_new_multi_value_rules_validation():
+    rules = [
+        Rule(type="DOMAIN-REGEX", values=[r"^foo\.com$"], target="Proxy"),
+        Rule(type="DOMAIN-WILDCARD", values=["*.bar.com"], target="DIRECT"),
+        Rule(type="DST-PORT", values=["443", "8443"], target="Proxy"),
+        Rule(type="SRC-IP-CIDR", values=["10.0.0.0/8"], target="DIRECT"),
+        Rule(type="IP-ASN", values=["13335"], target="Proxy"),
+        Rule(type="NETWORK", value="udp", target="DIRECT"),
+        Rule(type="AND", value="((DOMAIN,baidu.com),(NETWORK,UDP))", target="DIRECT"),
+        Rule(type="OR", value="((DST-PORT,80),(DST-PORT,443))", target="Proxy"),
+        Rule(type="NOT", value="((DOMAIN-SUFFIX,cn))", target="Proxy"),
+        *MATCH_PROXY,
+    ]
+    res = resolve(make([group("Proxy")], rules=rules), lib())
+    assert res.ok, res.errors
+
+    # Target with comma is still rejected even for logic rules
+    bad_target = resolve(
+        make([group("Proxy"), group("A,B")], rules=[Rule(type="AND", value="((NETWORK,UDP))", target="A,B"), *MATCH_PROXY]),
+        lib(),
+    )
+    assert not bad_target.ok
+    assert any("," in e for e in bad_target.errors)

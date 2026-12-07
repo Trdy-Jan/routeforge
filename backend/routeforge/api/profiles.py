@@ -154,3 +154,19 @@ def preview(profile_id: int, session: SessionDep, target: str = "mihomo") -> Pre
         warnings=outcome.warnings,
         issues=[IssueOut(section=i.section, message=i.message, hint=i.hint) for i in outcome.issues],
     )
+
+
+@router.post("/{profile_id}/preview")
+def preview_draft(profile_id: int, body: Profile, session: SessionDep, target: str = "mihomo") -> PreviewOut:
+    """使用未保存的草稿 Profile 渲染预览（不写入数据库），用于保存前 YAML Diff。"""
+    _get(session, profile_id)
+    if target not in RENDERERS:
+        raise HTTPException(status_code=400, detail=f"不支持的目标格式：{target}")
+    outcome = render_profile(session, body, target)
+    return PreviewOut(
+        ok=outcome.ok,
+        content=outcome.result.content if outcome.result else None,
+        errors=outcome.errors,
+        warnings=outcome.warnings,
+        issues=[IssueOut(section=i.section, message=i.message, hint=i.hint) for i in outcome.issues],
+    )

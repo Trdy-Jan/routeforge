@@ -27,8 +27,13 @@ def test_requires_login(client):
 def test_create_get_update_delete(admin):
     p = create_profile(admin)
     assert p["profile"] == {
-        "name": "我的方案", "groups": [], "rules": [], "rule_providers": [], "chains": [], "use_jsdelivr": False,
+        "name": "我的方案", "groups": [], "rules": [], "rule_providers": [], "chains": [],
+        "use_jsdelivr": False, "prune_unused_providers": True,
         "hy2_up": None, "hy2_down": None, "hy2_hop_interval": 30,
+        "mixed_port": 7890, "allow_lan": False, "log_level": "info", "ipv6": False,
+        "unified_delay": None, "tcp_concurrent": None, "find_process_mode": None,
+        "global_client_fingerprint": None, "profile_store_selected": None, "profile_store_fake_ip": None,
+        "dns": None, "sniffer": None, "tun": None, "custom_yaml": "",
     }
     assert len(p["token"]) >= 40 and p["last_good_at"] is None
 
@@ -159,3 +164,32 @@ def test_hy2_bandwidth_override_in_preview(admin):
     assert "up" not in proxies2["HY2-URI"] and "down" not in proxies2["HY2-URI"] and "hop-interval" not in proxies2["HY2-URI"]
     assert proxies2["HY2-YAML"]["up"] == "10 Mbps" and proxies2["HY2-YAML"]["down"] == "100 Mbps"
     assert proxies2["HY2-YAML"]["hop-interval"] == 15
+
+
+def test_preview_draft_does_not_persist(admin):
+    import_hk(admin)
+    p = create_profile(admin)
+    admin.put(f"/api/profiles/{p['id']}", json=GOOD)
+
+    draft = {**GOOD, "mixed_port": 7899, "allow_lan": True}
+    resp = admin.post(f"/api/profiles/{p['id']}/preview", json=draft)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True and body["errors"] == []
+    assert "mixed-port: 7899" in body["content"]
+    assert "allow-lan: true" in body["content"]
+
+    # Database should remain untouched
+    saved = admin.get(f"/api/profiles/{p['id']}").json()["profile"]
+    assert saved["mixed_port"] == 7890
+    assert saved["allow_lan"] is False
+
+    # Invalid custom_yaml in draft returns ok=False with options issue
+    bad_draft = {**GOOD, "custom_yaml": "bad: [yaml"}
+    bad_resp = admin.post(f"/api/profiles/{p['id']}/preview", json=bad_draft).json()
+    assert bad_resp["ok"] is False and bad_resp["content"] is None
+    assert any(i["section"] == "options" for i in bad_resp["issues"])
+
+    # 404 / 400 checks
+    assert admin.post("/api/profiles/9999/preview", json=draft).status_code == 404
+    assert admin.post(f"/api/profiles/{p['id']}/preview", params={"target": "surge"}, json=draft).status_code == 400

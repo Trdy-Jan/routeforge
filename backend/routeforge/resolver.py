@@ -3,8 +3,19 @@
 import re
 from dataclasses import dataclass, field
 
+import yaml
+
 from routeforge.ir.node import Hysteria2Node, Node
-from routeforge.ir.profile import BUILTIN_TARGETS, Builtin, Filter, GroupRef, NodeRef, Profile, ProxyGroup
+from routeforge.ir.profile import (
+    BUILTIN_TARGETS,
+    LOGIC_RULE_TYPES,
+    Builtin,
+    Filter,
+    GroupRef,
+    NodeRef,
+    Profile,
+    ProxyGroup,
+)
 from routeforge.ir.resolved import ResolvedGroup, ResolvedProfile
 
 # 展开后的成员：("node", 节点 id) | ("group", 分组名) | ("builtin", "DIRECT"/"REJECT")
@@ -23,7 +34,7 @@ class LibraryNode:
 class Issue:
     """一条错误的结构化信息：section 对应前端编辑器的标签页，hint 是修复建议。"""
 
-    section: str  # "groups" | "rules" | "providers" | "chains"
+    section: str  # "groups" | "rules" | "providers" | "chains" | "options"
     message: str
     hint: str
 
@@ -93,6 +104,7 @@ class _Resolver:
         self._check_group_refs(expanded, group_names)
         self._check_cycles(expanded, chains)
         self._check_rules(group_names)
+        self._check_options()
         if self.errors:
             return ResolveResult(None, self.errors, self.warnings, self.issues)
         return ResolveResult(self._build(expanded, chains, used, names), [], self.warnings)
@@ -252,21 +264,43 @@ class _Resolver:
         for p in self.profile.rule_providers:
             if not p.name or any(bad in p.name for bad in ("/", "\\", ",", "..")):
                 self._error("providers", f"规则集名称「{p.name}」无效：不能为空，也不能包含 / \\ , ..", "修改这个规则集的名称")
-            if p.format == "mrs" and p.behavior == "classical":
-                self._error("providers", f"规则集「{p.name}」：mrs 格式只支持 domain / ipcidr", "把格式改为 yaml / text，或把类型改为 domain / ipcidr")
-            expected = _behavior_from_url(p.url)
-            if expected and p.behavior in ("domain", "ipcidr") and p.behavior != expected:
-                self._error(
-                    "providers",
-                    f"规则集「{p.name}」的类型 {p.behavior} 与链接不符：链接指向 {'geoip（IP 段）' if expected == 'ipcidr' else 'geosite（域名）'}",
-                    f"把类型改为 {expected}，否则 mihomo 无法加载这个规则集",
-                )
+            if p.type == "inline":
+                if not any(line.strip() for line in p.payload):
+                    self._error(
+                        "providers",
+                        f"内联规则集「{p.name}」缺少规则内容（payload）",
+                        "在 payload 中添加至少一条规则，或将规则集类型切换为 http",
+                    )
+            else:
+                if not p.url.strip():
+                    self._error(
+                        "providers",
+                        f"规则集「{p.name}」缺少下载链接（url）",
+                        "填写有效的规则集下载链接，或将规则集类型切换为 inline",
+                    )
+                if p.format == "mrs" and p.behavior == "classical":
+                    self._error("providers", f"规则集「{p.name}」：mrs 格式只支持 domain / ipcidr", "把格式改为 yaml / text，或把类型改为 domain / ipcidr")
+                expected = _behavior_from_url(p.url)
+                if expected and p.behavior in ("domain", "ipcidr") and p.behavior != expected:
+                    self._error(
+                        "providers",
+                        f"规则集「{p.name}」的类型 {p.behavior} 与链接不符：链接指向 {'geoip（IP 段）' if expected == 'ipcidr' else 'geosite（域名）'}",
+                        f"把类型改为 {expected}，否则 mihomo 无法加载这个规则集",
+                    )
+                if p.proxy is not None and p.proxy.strip():
+                    if p.proxy not in group_names and p.proxy not in BUILTIN_TARGETS:
+                        self._error(
+                            "providers",
+                            f"规则集「{p.name}」指定的代理「{p.proxy}」不存在",
+                            f"把代理改为已有分组或 DIRECT/REJECT，或留空使用默认出站",
+                        )
         for r in rules:
             items = r.items()
             label = f"{r.type},{' / '.join(items)}" if items else r.type
             if r.type != "MATCH" and (not items or any(not v.strip() for v in items)):
                 self._error("rules", f"规则「{r.type}」缺少值", "为这条规则填写匹配值，删除空值，或删除这条规则")
-            if any("," in v for v in items) or "," in r.target:
+            has_bad_comma = (r.type not in LOGIC_RULE_TYPES and any("," in v for v in items)) or "," in r.target
+            if has_bad_comma:
                 self._error("rules", f"规则「{label}」的值或目标「{r.target}」不能包含逗号「,」", "多个值请分别添加为独立的标签")
             if r.target not in group_names and r.target not in BUILTIN_TARGETS:
                 self._error(
@@ -276,6 +310,26 @@ class _Resolver:
                 )
             if r.type == "RULE-SET" and r.value not in provider_names:
                 self._error("rules", f"规则引用的规则集「{r.value}」不存在", f"在「规则集」中添加名为「{r.value}」的规则集，或删除这条 RULE-SET 规则")
+
+    def _check_options(self) -> None:
+        raw = self.profile.custom_yaml
+        if not raw or not raw.strip():
+            return
+        try:
+            parsed = yaml.safe_load(raw)
+        except yaml.YAMLError as e:
+            self._error(
+                "options",
+                f"自定义 YAML 语法错误：{e}",
+                "检查「选项」页中自定义 YAML 的缩进、冒号和引号语法",
+            )
+            return
+        if parsed is not None and not isinstance(parsed, dict):
+            self._error(
+                "options",
+                "自定义 YAML 顶层必须是键值对映射（mapping）",
+                "请以 key: value 映射形式编写自定义 YAML，而不是列表或纯文本",
+            )
 
     def _build(self, expanded, chains, used, names) -> ResolvedProfile:
         proxies: list[Node] = []
@@ -300,9 +354,13 @@ class _Resolver:
             if not members:
                 self.warnings.append(f"分组「{g.name}」没有可用成员，已自动加入 DIRECT")
                 members = ["DIRECT"]
-            groups.append(ResolvedGroup(name=g.name, type=g.type, members=members,
-                                        url=g.url, interval=g.interval, tolerance=g.tolerance,
-                                        strategy=g.strategy))
+            groups.append(ResolvedGroup(
+                name=g.name, type=g.type, members=members,
+                url=g.url, interval=g.interval, tolerance=g.tolerance,
+                strategy=g.strategy,
+                timeout=g.timeout, lazy=g.lazy, hidden=g.hidden,
+                icon=g.icon, disable_udp=g.disable_udp, max_failed_times=g.max_failed_times,
+            ))
         return ResolvedProfile(
             name=self.profile.name,
             proxies=proxies,
@@ -311,4 +369,19 @@ class _Resolver:
             rule_providers=list(self.profile.rule_providers),
             source_ids=sorted({self.by_id[n].source_id for n in used}),
             use_jsdelivr=self.profile.use_jsdelivr,
+            prune_unused_providers=self.profile.prune_unused_providers,
+            mixed_port=self.profile.mixed_port,
+            allow_lan=self.profile.allow_lan,
+            log_level=self.profile.log_level,
+            ipv6=self.profile.ipv6,
+            unified_delay=self.profile.unified_delay,
+            tcp_concurrent=self.profile.tcp_concurrent,
+            find_process_mode=self.profile.find_process_mode,
+            global_client_fingerprint=self.profile.global_client_fingerprint,
+            profile_store_selected=self.profile.profile_store_selected,
+            profile_store_fake_ip=self.profile.profile_store_fake_ip,
+            dns=self.profile.dns,
+            sniffer=self.profile.sniffer,
+            tun=self.profile.tun,
+            custom_yaml=self.profile.custom_yaml,
         )
