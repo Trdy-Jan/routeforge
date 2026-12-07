@@ -30,6 +30,30 @@ export function splitRuleValues(inputs: string[]): string[] {
   return out
 }
 
+export interface ParsedRuleValues {
+  values: string[]
+  duplicates: number
+}
+
+/** 解析多行/逗号分隔的规则值文本，返回清洗后的唯一列表及重复项数量。 */
+export function parseRuleValuesWithStats(text: string): ParsedRuleValues {
+  const out: string[] = []
+  const seen = new Set<string>()
+  let duplicates = 0
+  for (const raw of text.split(/[\r\n,，;；]+/)) {
+    for (const v of raw.trim().split(/\s+/)) {
+      if (!v) continue
+      if (seen.has(v)) {
+        duplicates += 1
+      } else {
+        seen.add(v)
+        out.push(v)
+      }
+    }
+  }
+  return { values: out, duplicates }
+}
+
 export function moveItem<T>(list: T[], index: number, delta: number): T[] {
   const to = index + delta
   if (to < 0 || to >= list.length) return list

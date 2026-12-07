@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NodeItem, Profile, Source } from '../api/types'
 import {
-  insertBeforeMatch, memberLabel, nodeLabel, moveItem, newGroup, newRule, renameGroup, moveRule, reorder, sameMember,
+  insertBeforeMatch, memberLabel, nodeLabel, moveItem, newGroup, newRule, parseRuleValuesWithStats, renameGroup, moveRule, reorder, sameMember,
   maskedSubscriptionUrl, splitRuleValues, subscriptionUrl, targetOptions,
 } from './profile'
 
@@ -34,6 +34,14 @@ describe('profile helpers', () => {
       'github.com', 'github.io', 'githubusercontent.com',
     ])
     expect(splitRuleValues(['a.com，b.com；c.com'])).toEqual(['a.com', 'b.com', 'c.com'])
+  })
+
+  it('parseRuleValuesWithStats trims, splits, dedupes and counts duplicates', () => {
+    const res = parseRuleValuesWithStats('emby.edu.kg\n  tanhuatv.site, 111449.xyz\n\nemby.edu.kg；tanhuatv.site ')
+    expect(res).toEqual({
+      values: ['emby.edu.kg', 'tanhuatv.site', '111449.xyz'],
+      duplicates: 2,
+    })
   })
 
   it('insertBeforeMatch keeps MATCH last', () => {

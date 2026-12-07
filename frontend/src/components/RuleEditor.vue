@@ -8,6 +8,7 @@ import {
   NDrawerContent,
   NInput,
   NInputNumber,
+  NModal,
   NPopover,
   NSelect,
   NSpace,
@@ -21,7 +22,7 @@ import {
 } from '../api/profileExtras'
 import type { LibraryItem, Profile, Rule, RuleType } from '../api/types'
 import { useDragSort } from '../lib/dragSort'
-import { insertBeforeMatch, moveRule, newRule, splitRuleValues, targetOptions } from '../lib/profile'
+import { insertBeforeMatch, moveRule, newRule, parseRuleValuesWithStats, splitRuleValues, targetOptions } from '../lib/profile'
 import { addLibraryRule, canUseGeoRule, type AddMode } from '../lib/ruleLibrary'
 import { lintProfile } from '../lib/ruleLint'
 import RuleLibraryBrowser from './RuleLibraryBrowser.vue'
@@ -216,12 +217,56 @@ function setType(r: Rule, t: ExtendedRuleType) {
   if (!NO_RESOLVE_TYPES.includes(t)) r.no_resolve = false
 }
 
-function onMultiPaste(r: Rule, e: ClipboardEvent) {
-  const text = e.clipboardData?.getData('text/plain')
-  if (!text) return
-  if (/[\n\r,，;；\t]/.test(text)) {
+const MAX_INLINE_TAGS = 3
+
+const editingRuleIndex = ref<number | null>(null)
+const editingText = ref('')
+const editingRule = computed(() =>
+  editingRuleIndex.value !== null ? (profile.value.rules[editingRuleIndex.value] ?? null) : null,
+)
+const editingParsed = computed(() => parseRuleValuesWithStats(editingText.value))
+
+function valueUnitLabel(type: string): string {
+  if (type.startsWith('DOMAIN')) return '个域名'
+  if (type.includes('IP-CIDR')) return '条 IP 段'
+  if (type === 'DST-PORT') return '个端口'
+  if (type === 'IP-ASN') return '个 ASN'
+  if (type === 'PROCESS-NAME') return '个进程'
+  return '项'
+}
+
+function openValuesModal(index: number) {
+  const rule = profile.value.rules[index]
+  if (!rule) return
+  editingRuleIndex.value = index
+  editingText.value = (rule.values ?? []).join('\n')
+}
+
+function closeValuesModal() {
+  editingRuleIndex.value = null
+  editingText.value = ''
+}
+
+function saveValuesModal() {
+  const idx = editingRuleIndex.value
+  const rule = idx !== null ? profile.value.rules[idx] : null
+  if (!rule) {
+    closeValuesModal()
+    return
+  }
+  const { values, duplicates } = editingParsed.value
+  rule.values = values
+  const unit = valueUnitLabel(rule.type)
+  if (duplicates > 0) {
+    message.success(`已更新（已自动去重 ${duplicates} 个，共 ${values.length} ${unit}）`)
+  }
+  closeValuesModal()
+}
+
+function onModalKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault()
-    r.values = splitRuleValues([...(r.values ?? []), text])
+    saveValuesModal()
   }
 }
 
@@ -376,20 +421,55 @@ function remove(i: number) {
       />
       <div
         v-else-if="isMulti(r.type)"
-        class="value-field"
-        @paste.capture="onMultiPaste(r, $event)"
+        class="value-field values-cell"
+        role="button"
+        tabindex="0"
+        :aria-label="`编辑第 ${i + 1} 条规则的值，当前共 ${r.values.length} 项`"
+        @click="openValuesModal(i)"
+        @keydown.enter.prevent="openValuesModal(i)"
+        @keydown.space.prevent="openValuesModal(i)"
       >
-        <NSelect
-          :value="r.values"
-          multiple
-          filterable
-          tag
-          :show="false"
-          :show-arrow="false"
-          class="mono values-input"
-          :placeholder="`${PLACEHOLDERS[r.type as ExtendedRuleType] ?? ''}（回车添加，可粘贴多行/逗号分隔）`"
-          @update:value="(v: unknown) => (r.values = splitRuleValues(v as string[]))"
-        />
+        <template v-if="r.values.length">
+          <NTag
+            v-for="(val, vi) in r.values.slice(0, MAX_INLINE_TAGS)"
+            :key="`${vi}-${val}`"
+            size="small"
+            :bordered="false"
+            class="values-tag mono"
+            :title="val"
+          >
+            {{ val }}
+          </NTag>
+          <NPopover
+            v-if="r.values.length > MAX_INLINE_TAGS"
+            trigger="hover"
+            placement="bottom-start"
+            :delay="120"
+            style="max-width: 360px"
+          >
+            <template #trigger>
+              <NTag
+                size="small"
+                type="info"
+                :bordered="false"
+                class="values-more mono"
+              >
+                +{{ r.values.length - MAX_INLINE_TAGS }}
+              </NTag>
+            </template>
+            <div class="values-preview">
+              <div class="values-preview__head">
+                共 {{ r.values.length }} {{ valueUnitLabel(r.type) }}（点击行内编辑）
+              </div>
+              <ul class="values-preview__list mono">
+                <li v-for="(val, vi) in r.values" :key="`${vi}-${val}`">{{ val }}</li>
+              </ul>
+            </div>
+          </NPopover>
+        </template>
+        <span v-else class="values-placeholder mono">
+          {{ PLACEHOLDERS[r.type as ExtendedRuleType] ?? '' }}（点击批量编辑）
+        </span>
       </div>
       <NInput
         v-else-if="r.type !== 'MATCH'"
@@ -426,6 +506,45 @@ function remove(i: number) {
       <NButton dashed @click="showLibrary = true">从规则库添加</NButton>
     </div>
   </NSpace>
+
+  <NModal
+    :show="editingRule !== null"
+    preset="card"
+    :title="editingRule && editingRuleIndex !== null ? `编辑第 ${editingRuleIndex + 1} 条规则 · ${editingRule.type}` : '批量编辑规则值'"
+    style="width: 560px; max-width: 94vw"
+    :mask-closable="true"
+    @update:show="(v: boolean) => { if (!v) closeValuesModal() }"
+  >
+    <div v-if="editingRule" class="values-modal" @keydown="onModalKeydown">
+      <div class="values-modal__meta">
+        <span>每行一个，也支持逗号 / 分号直接批量粘贴；保存时自动 trim、去空行、去重。</span>
+        <NTag size="small" :bordered="false">→ {{ editingRule.target }}</NTag>
+      </div>
+      <NInput
+        v-model:value="editingText"
+        type="textarea"
+        class="mono"
+        :autosize="{ minRows: 8, maxRows: 18 }"
+        :placeholder="`例如：\n${PLACEHOLDERS[editingRule.type as ExtendedRuleType] ?? 'example.com'}`"
+        autofocus
+      />
+      <div class="values-modal__stats">
+        <span>
+          共 <strong>{{ editingParsed.values.length }}</strong> {{ valueUnitLabel(editingRule.type) }}
+        </span>
+        <span v-if="editingParsed.duplicates > 0" class="values-modal__dedup">
+          · 已自动去重 {{ editingParsed.duplicates }} 个
+        </span>
+        <span class="values-modal__shortcut">Ctrl/⌘ + Enter 保存</span>
+      </div>
+    </div>
+    <template #footer>
+      <NSpace justify="end">
+        <NButton @click="closeValuesModal">取消</NButton>
+        <NButton type="primary" @click="saveValuesModal">保存</NButton>
+      </NSpace>
+    </template>
+  </NModal>
 
   <NDrawer v-model:show="showLibrary" placement="right" :width="760" style="max-width: 100vw">
     <NDrawerContent title="从规则库添加" closable>
@@ -567,13 +686,98 @@ function remove(i: number) {
 .match-text {
   color: var(--rf-muted);
 }
-/* 值输入框占满行内剩余宽度；标签多时自动换行增高 */
+/* 值输入框占满行内剩余宽度；列表态强制单行不撑高 */
 .value-field {
   flex: 1 1 220px;
   min-width: 220px;
 }
-.values-input {
-  width: 100%;
+.values-cell {
+  align-items: center;
+  background: var(--rf-surface);
+  border: 1px solid var(--rf-line);
+  border-radius: 6px;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  height: 34px;
+  overflow: hidden;
+  padding: 0 8px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.values-cell:hover,
+.values-cell:focus-visible {
+  border-color: var(--rf-accent, #18a058);
+  outline: none;
+}
+.values-tag {
+  flex: 0 1 auto;
+  max-width: 180px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.values-tag :deep(.n-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.values-more {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.values-placeholder {
+  color: var(--rf-faint);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.values-preview__head {
+  color: var(--rf-muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.values-preview__list {
+  font-size: 12px;
+  line-height: 1.6;
+  list-style: none;
+  margin: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0;
+  word-break: break-all;
+}
+.values-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.values-modal__meta {
+  align-items: center;
+  color: var(--rf-muted);
+  display: flex;
+  font-size: 12px;
+  gap: 8px;
+  justify-content: space-between;
+}
+.values-modal__stats {
+  align-items: center;
+  color: var(--rf-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 6px;
+}
+.values-modal__dedup {
+  color: var(--rf-warning, #f0a020);
+  font-weight: 500;
+}
+.values-modal__shortcut {
+  color: var(--rf-faint);
+  margin-left: auto;
 }
 /* 右侧固定占位，保证各行的目标分组上下对齐 */
 .slot-opt {
