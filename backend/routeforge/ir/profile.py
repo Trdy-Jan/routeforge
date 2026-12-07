@@ -101,6 +101,7 @@ class Profile(BaseModel):
     use_jsdelivr: bool = False
     hy2_up: str | None = Field(default=None, max_length=50)
     hy2_down: str | None = Field(default=None, max_length=50)
+    hy2_hop_interval: int | None = Field(default=30, ge=1)
 
     @field_validator("hy2_up", "hy2_down", mode="before")
     @classmethod
@@ -112,4 +113,13 @@ class Profile(BaseModel):
         if isinstance(v, str):
             s = v.strip()
             return s or None
+        return v
+
+    @field_validator("hy2_hop_interval", mode="before")
+    @classmethod
+    def _normalize_hy2_hop_interval(cls, v):
+        if v is None or v == "":
+            return None
+        if isinstance(v, bool):
+            raise ValueError("无效的 hop-interval")
         return v

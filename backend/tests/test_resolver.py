@@ -326,7 +326,8 @@ def test_hy2_bandwidth_override_applies_to_hysteria2_nodes_only():
 
     hy2_with_bw = LibraryNode(
         id=1, source_id=10, enabled=True,
-        node=Hysteria2Node(name="HY2-有带宽", server="a.com", port=443, password="pw", up="10 Mbps", down="100 Mbps"),
+        node=Hysteria2Node(name="HY2-有带宽", server="a.com", port=443, password="pw",
+                           up="10 Mbps", down="100 Mbps", hop_interval=15),
     )
     hy2_bare = LibraryNode(
         id=2, source_id=10, enabled=True,
@@ -343,17 +344,23 @@ def test_hy2_bandwidth_override_applies_to_hysteria2_nodes_only():
     assert both.ok
     by_name = {n.name: n for n in both.profile.proxies}
     assert by_name["HY2-有带宽"].up == "50 Mbps" and by_name["HY2-有带宽"].down == "500 Mbps"
+    assert by_name["HY2-有带宽"].hop_interval == 30
     assert by_name["HY2-无带宽"].up == "50 Mbps" and by_name["HY2-无带宽"].down == "500 Mbps"
+    assert by_name["HY2-无带宽"].hop_interval == 30
     assert by_name["SS"].type == "ss"
 
-    up_only = resolve(make([group("Proxy", *members)], hy2_up="50 Mbps", hy2_down="   "), library)
+    up_only = resolve(make([group("Proxy", *members)], hy2_up="50 Mbps", hy2_down="   ", hy2_hop_interval=60), library)
     assert up_only.ok
     by_name = {n.name: n for n in up_only.profile.proxies}
     assert by_name["HY2-有带宽"].up == "50 Mbps" and by_name["HY2-有带宽"].down == "100 Mbps"
+    assert by_name["HY2-有带宽"].hop_interval == 60
     assert by_name["HY2-无带宽"].up == "50 Mbps" and by_name["HY2-无带宽"].down is None
+    assert by_name["HY2-无带宽"].hop_interval == 60
 
-    none = resolve(make([group("Proxy", *members)], hy2_up="", hy2_down=None), library)
+    none = resolve(make([group("Proxy", *members)], hy2_up="", hy2_down=None, hy2_hop_interval=None), library)
     assert none.ok
     by_name = {n.name: n for n in none.profile.proxies}
     assert by_name["HY2-有带宽"].up == "10 Mbps" and by_name["HY2-有带宽"].down == "100 Mbps"
+    assert by_name["HY2-有带宽"].hop_interval == 15
     assert by_name["HY2-无带宽"].up is None and by_name["HY2-无带宽"].down is None
+    assert by_name["HY2-无带宽"].hop_interval is None

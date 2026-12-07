@@ -36,9 +36,9 @@ def test_vmess_grpc_service_name_comes_from_path_field():
 
 
 def test_hysteria2_with_obfs_and_hy2_alias():
-    uri = "hy2://pw@h.com:443?sni=a.com&insecure=1&obfs=salamander&obfs-password=x#H"
+    uri = "hy2://pw@h.com:443?sni=a.com&insecure=1&obfs=salamander&obfs-password=x&mport=11665-11702#H"
     assert parse_uri(uri) == Hysteria2Node(
-        name="H", server="h.com", port=443, password="pw",
+        name="H", server="h.com", port=443, password="pw", ports="11665-11702",
         obfs="salamander", obfs_password="x", tls=TLSOptions(sni="a.com", insecure=True),
     )
     assert isinstance(parse_uri(uri.replace("hy2://", "hysteria2://")), Hysteria2Node)

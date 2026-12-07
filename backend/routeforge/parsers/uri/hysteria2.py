@@ -14,6 +14,7 @@ def parse(uri: str) -> Hysteria2Node:
         server=p.server,
         port=p.port,
         password=p.userinfo,
+        ports=q.get("mport") or None,
         obfs=q.get("obfs") or None,
         obfs_password=q.get("obfs-password") or None,
         tls=tls_from_query({**q, "security": "tls"}, default_on=True),
@@ -23,6 +24,8 @@ def parse(uri: str) -> Hysteria2Node:
 def dump(node: Hysteria2Node) -> str:
     params = tls_to_query(node.tls)
     params.pop("security")
+    if node.ports:
+        params["mport"] = node.ports
     if node.obfs:
         params["obfs"] = node.obfs
     if node.obfs_password:

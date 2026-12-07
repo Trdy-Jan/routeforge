@@ -54,8 +54,8 @@ def test_httpupgrade_maps_to_ws_with_flag():
         VlessNode(name="h2", server="a.com", port=443, uuid=UUID, tls=TLSOptions(),
                   transport=Transport(type="h2", path="/p", host="a.com")),
         TrojanNode(name="t", server="a.com", port=443, password="pw"),
-        Hysteria2Node(name="h", server="a.com", port=443, password="pw", obfs="salamander",
-                      obfs_password="x", up="50 Mbps", down="200 Mbps", tls=TLSOptions(sni="a.com")),
+        Hysteria2Node(name="h", server="a.com", port=443, password="pw", ports="11665-11702", obfs="salamander",
+                      obfs_password="x", up="50 Mbps", down="200 Mbps", hop_interval=30, tls=TLSOptions(sni="a.com")),
         TuicNode(name="u", server="a.com", port=443, uuid=UUID, password="pw", congestion_control="bbr",
                  tls=TLSOptions(alpn=["h3"])),
     ],
@@ -191,4 +191,11 @@ def test_snell_with_tls_is_unsupported():
     node = from_clash(SNELL).model_copy(update={"tls": TLSOptions()})
     with pytest.raises(UnsupportedNode):
         to_clash(node)
+
+
+def test_hysteria2_ports_without_port_uses_first_port():
+    node = from_clash({"name": "H", "type": "hysteria2", "server": "a.com", "ports": "11665-11702", "password": "pw"})
+    assert node.port == 11665 and node.ports == "11665-11702"
+    d = to_clash(node)
+    assert d["port"] == 11665 and d["ports"] == "11665-11702"
 

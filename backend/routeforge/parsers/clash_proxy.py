@@ -1,5 +1,7 @@
 """Clash / Mihomo proxy 字典与 IR 互转。字段名参见 https://wiki.metacubex.one/config/proxies/"""
 
+import re
+
 from pydantic import ValidationError
 
 from routeforge.ir.node import (
@@ -32,6 +34,8 @@ def _from_clash(d: dict) -> Node:
     t = d["type"]
     if t == "mieru":
         return _mieru_from(d)
+    if t == "hysteria2":
+        return _hysteria2_from(d)
     common = dict(name=str(d["name"]), server=str(d["server"]), port=int(d["port"]), udp=bool(d.get("udp", True)))
     match t:
         case "ss":
@@ -48,10 +52,6 @@ def _from_clash(d: dict) -> Node:
                              tls=_tls_from(d, t), transport=_transport_from(d))
         case "trojan":
             return TrojanNode(**common, password=str(d["password"]), tls=_tls_from(d, t), transport=_transport_from(d))
-        case "hysteria2":
-            return Hysteria2Node(**common, password=str(d["password"]), obfs=d.get("obfs") or None,
-                                 obfs_password=d.get("obfs-password") or None,
-                                 up=_str_or_none(d.get("up")), down=_str_or_none(d.get("down")), tls=_tls_from(d, t))
         case "tuic":
             return TuicNode(**common, uuid=d["uuid"], password=str(d.get("password", "")),
                             congestion_control=d.get("congestion-controller") or None, tls=_tls_from(d, t))
@@ -66,6 +66,28 @@ def _from_clash(d: dict) -> Node:
                              reuse=reuse, obfs_opts=dict(obfs_opts))
         case _:
             raise ParseError(f"不支持的节点类型：{t}")
+
+
+def _hysteria2_from(d: dict) -> Hysteria2Node:
+    ports = _str_or_none(d.get("ports"))
+    if ports is not None:
+        ports = ports.strip() or None
+    if d.get("port") is not None:
+        port = int(d["port"])
+    elif ports is not None:
+        m = re.match(r"^(\d+)", ports)
+        if not m:
+            raise ParseError(f"hysteria2：无效的 ports {ports}")
+        port = int(m[1])
+    else:
+        raise ParseError("hysteria2：缺少 port 或 ports")
+    return Hysteria2Node(
+        name=str(d["name"]), server=str(d["server"]), port=port, udp=bool(d.get("udp", True)),
+        password=str(d["password"]), ports=ports,
+        obfs=d.get("obfs") or None, obfs_password=d.get("obfs-password") or None,
+        up=_str_or_none(d.get("up")), down=_str_or_none(d.get("down")),
+        hop_interval=_int_or_none(d.get("hop-interval")), tls=_tls_from(d, "hysteria2"),
+    )
 
 
 def _mieru_from(d: dict) -> MieruNode:
@@ -87,6 +109,14 @@ def _mieru_from(d: dict) -> MieruNode:
 
 def _str_or_none(v) -> str | None:
     return None if v is None else str(v)
+
+
+def _int_or_none(v) -> int | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        raise ValueError("无效的整数值")
+    return int(v)
 
 
 def _tls_from(d: dict, t: str) -> TLSOptions | None:
@@ -155,10 +185,12 @@ def to_clash(node: Node) -> dict:
             d["password"] = node.password
         case Hysteria2Node():
             d["password"] = node.password
-            for key, value in (("obfs", node.obfs), ("obfs-password", node.obfs_password),
+            for key, value in (("ports", node.ports), ("obfs", node.obfs), ("obfs-password", node.obfs_password),
                                ("up", node.up), ("down", node.down)):
                 if value:
                     d[key] = value
+            if node.hop_interval is not None:
+                d["hop-interval"] = node.hop_interval
         case TuicNode():
             d["uuid"] = node.uuid
             d["password"] = node.password

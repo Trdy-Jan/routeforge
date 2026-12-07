@@ -149,6 +149,7 @@ export interface Profile {
   use_jsdelivr?: boolean
   hy2_up?: string | null
   hy2_down?: string | null
+  hy2_hop_interval?: number | null
 }
 
 export interface ProfileSummary {

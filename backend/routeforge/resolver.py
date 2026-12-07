@@ -291,6 +291,8 @@ class _Resolver:
                     updates["up"] = self.profile.hy2_up
                 if self.profile.hy2_down is not None:
                     updates["down"] = self.profile.hy2_down
+                if self.profile.hy2_hop_interval is not None:
+                    updates["hop_interval"] = self.profile.hy2_hop_interval
             proxies.append(node.model_copy(update=updates))
         groups: list[ResolvedGroup] = []
         for g in self.profile.groups:

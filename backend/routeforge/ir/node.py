@@ -71,11 +71,25 @@ class TrojanNode(NodeBase):
 class Hysteria2Node(NodeBase):
     type: Literal["hysteria2"] = "hysteria2"
     password: str
+    ports: str | None = None
     obfs: str | None = None
     obfs_password: str | None = None
     up: str | None = None
     down: str | None = None
+    hop_interval: int | None = Field(default=None, ge=1)
     tls: TLSOptions | None = Field(default_factory=TLSOptions)
+
+    @field_validator("ports", mode="before")
+    @classmethod
+    def _normalize_ports(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, int) and not isinstance(v, bool):
+            v = str(v)
+        if isinstance(v, str):
+            s = v.strip()
+            return s or None
+        return v
 
 
 class TuicNode(NodeBase):

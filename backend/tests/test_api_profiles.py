@@ -28,7 +28,7 @@ def test_create_get_update_delete(admin):
     p = create_profile(admin)
     assert p["profile"] == {
         "name": "我的方案", "groups": [], "rules": [], "rule_providers": [], "chains": [], "use_jsdelivr": False,
-        "hy2_up": None, "hy2_down": None,
+        "hy2_up": None, "hy2_down": None, "hy2_hop_interval": 30,
     }
     assert len(p["token"]) >= 40 and p["last_good_at"] is None
 
@@ -118,11 +118,11 @@ def test_hy2_bandwidth_override_in_preview(admin):
     import yaml
 
     sid = admin.post("/api/sources", json={"kind": "manual", "name": "手动"}).json()["id"]
-    import_text(admin, sid, "hy2://pw@a.example.com:443?sni=a.example.com#HY2-URI")
+    import_text(admin, sid, "hy2://pw@a.example.com:443?sni=a.example.com&mport=11665-11702#HY2-URI")
     import_text(
         admin,
         sid,
-        "name: HY2-YAML\ntype: hysteria2\nserver: b.example.com\nport: 443\npassword: pw\nup: 10 Mbps\ndown: 100 Mbps\n",
+        "name: HY2-YAML\ntype: hysteria2\nserver: b.example.com\nport: 443\nports: 11665-11702\npassword: pw\nup: 10 Mbps\ndown: 100 Mbps\nhop-interval: 15\n",
     )
 
     p = create_profile(admin)
@@ -137,20 +137,25 @@ def test_hy2_bandwidth_override_in_preview(admin):
     ).json()
     assert saved["profile"]["hy2_up"] == "50 Mbps"
     assert saved["profile"]["hy2_down"] == "500 Mbps"
+    assert saved["profile"]["hy2_hop_interval"] == 30
 
     cfg = yaml.safe_load(admin.get(f"/api/profiles/{p['id']}/preview").json()["content"])
     proxies = {x["name"]: x for x in cfg["proxies"]}
     assert proxies["HY2-URI"]["up"] == "50 Mbps" and proxies["HY2-URI"]["down"] == "500 Mbps"
+    assert proxies["HY2-URI"]["hop-interval"] == 30 and proxies["HY2-URI"]["ports"] == "11665-11702"
     assert proxies["HY2-YAML"]["up"] == "50 Mbps" and proxies["HY2-YAML"]["down"] == "500 Mbps"
+    assert proxies["HY2-YAML"]["hop-interval"] == 30 and proxies["HY2-YAML"]["ports"] == "11665-11702"
 
     cleared = admin.put(
         f"/api/profiles/{p['id']}",
-        json={**base_profile, "hy2_up": "", "hy2_down": "   "},
+        json={**base_profile, "hy2_up": "", "hy2_down": "   ", "hy2_hop_interval": None},
     ).json()
     assert cleared["profile"]["hy2_up"] is None
     assert cleared["profile"]["hy2_down"] is None
+    assert cleared["profile"]["hy2_hop_interval"] is None
 
     cfg2 = yaml.safe_load(admin.get(f"/api/profiles/{p['id']}/preview").json()["content"])
     proxies2 = {x["name"]: x for x in cfg2["proxies"]}
-    assert "up" not in proxies2["HY2-URI"] and "down" not in proxies2["HY2-URI"]
+    assert "up" not in proxies2["HY2-URI"] and "down" not in proxies2["HY2-URI"] and "hop-interval" not in proxies2["HY2-URI"]
     assert proxies2["HY2-YAML"]["up"] == "10 Mbps" and proxies2["HY2-YAML"]["down"] == "100 Mbps"
+    assert proxies2["HY2-YAML"]["hop-interval"] == 15
