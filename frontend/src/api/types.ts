@@ -234,7 +234,7 @@ export interface ProfileDetail {
   profile: Profile
 }
 
-export type IssueSection = 'groups' | 'rules' | 'providers' | 'chains'
+export type IssueSection = 'groups' | 'rules' | 'providers' | 'chains' | 'options'
 
 export interface Issue {
   section: IssueSection

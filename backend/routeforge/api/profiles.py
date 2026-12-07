@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from routeforge.api.deps import CacheDep, SessionDep, require_admin
+from routeforge.api.snapshots import record_snapshot
 from routeforge.cache import RenderCache
 from routeforge.db.models import ProfileRow, new_token
 from routeforge.ir.profile import Profile
@@ -102,6 +103,7 @@ def update_profile(profile_id: int, body: Profile, session: SessionDep, cache: C
     if len(body.name) > 100:
         raise HTTPException(status_code=422, detail="方案名称不能超过 100 个字符")
     row.set_profile(body)
+    record_snapshot(session, row, commit=False)
     return _out(_save(session, row, cache))
 
 
@@ -129,8 +131,10 @@ def apply(profile_id: int, body: ApplyTemplateIn, session: SessionDep, cache: Ca
     template = load_templates().get(body.template_id)
     if template is None:
         raise HTTPException(status_code=404, detail="模板不存在")
+    record_snapshot(session, row, commit=False)
     profile, notes = apply_template(row.to_profile(), template)
     row.set_profile(profile)
+    record_snapshot(session, row, commit=False)
     return ApplyTemplateOut(profile=_out(_save(session, row, cache)), notes=notes)
 
 

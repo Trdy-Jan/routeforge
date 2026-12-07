@@ -10,6 +10,7 @@ const SECTION_LABELS: Record<IssueSection, string> = {
   rules: '规则',
   providers: '规则集',
   chains: '链式代理',
+  options: '选项',
 }
 </script>
 

@@ -53,7 +53,7 @@ const nodes = ref<NodeItem[]>([])
 const sources = ref<Source[]>([])
 const saving = ref(false)
 const loadError = ref<string | null>(null)
-const tab = ref<IssueSection | 'options' | 'preview'>('groups')
+const tab = ref<IssueSection | 'preview'>('groups')
 const preview = ref<Preview | null>(null)
 const previewLoading = ref(false)
 const previewTarget = ref<RenderTarget>('mihomo')
@@ -430,7 +430,7 @@ onUnmounted(() => {
           <NTabPane name="chains" :tab="tabLabel('链式代理', 'chains')">
             <ChainEditor v-model="profile" :nodes="nodes" :sources="sources" />
           </NTabPane>
-          <NTabPane name="options" tab="选项">
+          <NTabPane name="options" :tab="tabLabel('选项', 'options')">
             <ProfileOptionsEditor v-model="profile" />
           </NTabPane>
           <NTabPane name="preview" tab="预览与订阅">

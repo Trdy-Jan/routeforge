@@ -40,11 +40,9 @@ def test_get_and_restore_snapshot(admin, app):
     pid = p["id"]
 
     assert admin.put(f"/api/profiles/{pid}", json={**GOOD, "name": "版本一"}).status_code == 200
-    with Session(app.state.engine) as s:
-        row = s.get(ProfileRow, pid)
-        snap1 = record_snapshot(s, row)
-        assert snap1 is not None
-        snap1_id = snap1.id
+    snaps_after_v1 = admin.get(f"/api/profiles/{pid}/snapshots").json()
+    assert len(snaps_after_v1) == 1
+    snap1_id = snaps_after_v1[0]["id"]
 
     assert admin.put(
         f"/api/profiles/{pid}",
